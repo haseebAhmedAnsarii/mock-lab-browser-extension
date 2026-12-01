@@ -26,6 +26,7 @@ export interface CapturedRequest {
   isSlow?: boolean; // > 500ms
   wasThrottled?: boolean;
   throttleDelayMs?: number;
+  isPending?: boolean;
 }
 
 export interface LatencyRule {

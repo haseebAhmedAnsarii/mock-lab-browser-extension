@@ -140,6 +140,7 @@ const ContentApp: React.FC = () => {
   dockSideRef.current = dockSide;
   const requestsCountRef = useRef(requests.length);
   requestsCountRef.current = requests.length;
+  const seenRequestIdsRef = useRef<Set<string>>(new Set());
 
   const broadcastConfig = (currentRules: LatencyRule[], recording: boolean) => {
     try {
@@ -228,6 +229,7 @@ const ContentApp: React.FC = () => {
   };
 
   const handleClearRequests = () => {
+    seenRequestIdsRef.current.clear();
     setRequests([]);
     safeSendMessage({ type: 'CLEAR_REQUESTS' });
   };
@@ -244,21 +246,37 @@ const ContentApp: React.FC = () => {
     safeStorageSet({ chaos_panel_dock: next });
   };
 
-  const handleCapturedRequest = useCallback((requestData: CapturedRequest) => {
+  const handleCapturedRequest = useCallback((requestData: CapturedRequest, isStart: boolean = false) => {
     if (!isRecordingRef.current) return;
     if (!requestData || !requestData.id) return;
 
-    setRequests((prev) => {
-      // Deduplicate: ignore if this exact request ID is already captured
-      if (prev.some((r) => r.id === requestData.id)) {
-        return prev;
+    const isFirstSeen = !seenRequestIdsRef.current.has(requestData.id);
+    if (isFirstSeen) {
+      seenRequestIdsRef.current.add(requestData.id);
+      if (seenRequestIdsRef.current.size > 1000) {
+        const oldest = seenRequestIdsRef.current.values().next().value;
+        if (oldest !== undefined) seenRequestIdsRef.current.delete(oldest);
       }
-      // Limit to 500 requests
-      return [requestData, ...prev.slice(0, 499)];
-    });
+      // Update background badge once per request without serializing large bodies over IPC
+      safeSendMessage({ type: 'REQUEST_CAPTURED' });
+    }
 
-    // Update background badge safely without serializing large bodies over IPC
-    safeSendMessage({ type: 'REQUEST_CAPTURED' });
+    setRequests((prev) => {
+      const existingIdx = prev.findIndex((r) => r.id === requestData.id);
+      if (existingIdx !== -1) {
+        // Ignore late start events if completion already landed
+        if (isStart) return prev;
+        const next = [...prev];
+        next[existingIdx] = { ...requestData, isPending: false };
+        return next;
+      }
+
+      const entry: CapturedRequest = isStart
+        ? { ...requestData, isPending: true }
+        : { ...requestData, isPending: false };
+      // Limit to 500 requests
+      return [entry, ...prev.slice(0, 499)];
+    });
   }, []);
 
   // Listen to intercepted API traffic and ready signals from injected script
@@ -269,8 +287,10 @@ const ContentApp: React.FC = () => {
         if (event.data.type === 'READY') {
           // Injected script announced it is ready; reply immediately with latest rules!
           broadcastConfig(rulesRef.current, isRecordingRef.current);
+        } else if (event.data.type === 'API_TRACE_START' && event.data.payload) {
+          handleCapturedRequest(event.data.payload, true);
         } else if (event.data.type === 'API_TRACE' && event.data.payload) {
-          handleCapturedRequest(event.data.payload);
+          handleCapturedRequest(event.data.payload, false);
         }
       }
     };

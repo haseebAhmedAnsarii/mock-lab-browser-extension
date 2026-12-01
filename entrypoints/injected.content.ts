@@ -130,11 +130,11 @@ export default defineContentScript({
       return fallbackAllMatch;
     }
 
-    function emitTraceEvent(data: CapturedRequest) {
+    function emitTraceEvent(data: CapturedRequest, eventType: 'API_TRACE' | 'API_TRACE_START' = 'API_TRACE') {
       window.postMessage(
         {
           source: 'DEV_MOCK_INJECTED',
-          type: 'API_TRACE',
+          type: eventType,
           payload: data,
         },
         '*'
@@ -206,12 +206,27 @@ export default defineContentScript({
       // Normalize method & check Route-Level Latency & Chaos Rules
       method = (method || 'GET').toUpperCase();
       const matchingRule = findMatchingRule(url, method);
-      let wasThrottled = false;
-      let throttleDelayMs = 0;
+      const wasThrottled = Boolean(matchingRule);
+      const throttleDelayMs = matchingRule ? (matchingRule.delayMs || 0) : 0;
+
+      // Immediately surface a "Waiting..." row before waiting on latency or network
+      emitTraceEvent(
+        {
+          id: requestId,
+          url,
+          method,
+          type: 'fetch',
+          startTime: startTimestamp,
+          requestHeaders,
+          requestBody,
+          wasThrottled,
+          throttleDelayMs,
+          isPending: true,
+        },
+        'API_TRACE_START'
+      );
 
       if (matchingRule) {
-        wasThrottled = true;
-        throttleDelayMs = matchingRule.delayMs || 0;
 
         // Offline Simulation
         if (matchingRule.simulateOffline) {
@@ -647,7 +662,7 @@ export default defineContentScript({
             wasThrottled: false,
             throttleDelayMs: 0,
           };
-          matchingRule = findMatchingRule(urlStr, normalizedMethod);
+          matchingRule = isMonitoringEnabled ? findMatchingRule(urlStr, normalizedMethod) : undefined;
           if (matchingRule) {
             trace.wasThrottled = true;
             trace.throttleDelayMs = matchingRule.delayMs || 0;
@@ -678,7 +693,25 @@ export default defineContentScript({
               } else {
                 trace.requestBody = '[XHR Payload]';
               }
-          }
+            }
+
+            if (isMonitoringEnabled) {
+              emitTraceEvent(
+                {
+                  id: trace.id,
+                  url: trace.url,
+                  method: trace.method,
+                  type: 'xhr',
+                  startTime: trace.startTimestamp,
+                  requestHeaders: { ...trace.requestHeaders },
+                  requestBody: trace.requestBody ?? null,
+                  wasThrottled: trace.wasThrottled,
+                  throttleDelayMs: trace.throttleDelayMs,
+                  isPending: true,
+                },
+                'API_TRACE_START'
+              );
+            }
           }
 
           // ── Mock Status intercept (XHR) ──
@@ -756,6 +789,24 @@ export default defineContentScript({
               virtualReadyState = 4;
               virtualStatus = 0;
               virtualStatusText = '';
+              if (trace) {
+                emitTraceEvent({
+                  id: trace.id,
+                  url: trace.url,
+                  method: trace.method,
+                  type: 'xhr',
+                  startTime: trace.startTimestamp ?? Date.now(),
+                  endTime: Date.now(),
+                  duration: Math.round(performance.now() - (trace.startTime ?? 0)),
+                  status: 0,
+                  statusText: 'Aborted',
+                  requestHeaders: trace.requestHeaders ?? {},
+                  requestBody: trace.requestBody ?? null,
+                  error: 'Request aborted',
+                  wasThrottled: trace.wasThrottled,
+                  throttleDelayMs: trace.throttleDelayMs,
+                });
+              }
               dispatchToUser(new Event('readystatechange'));
               dispatchToUser(new ProgressEvent('abort'));
               dispatchToUser(new ProgressEvent('loadend'));

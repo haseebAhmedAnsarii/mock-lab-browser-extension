@@ -10,6 +10,7 @@ import {
   Check,
   AlertCircle,
   Sliders,
+  Loader2,
 } from 'lucide-react';
 import { CapturedRequest } from '../utils/types';
 import { JsonViewer } from './JsonViewer';
@@ -39,6 +40,12 @@ export const RequestDetailDrawer: React.FC<RequestDetailDrawerProps> = ({
 
   // Status color helpers (Solid flat badges)
   const getStatusBadge = () => {
+    if (request.isPending) {
+      return {
+        bg: 'bg-app-warning-muted text-app-warning border-app-warning/40',
+        label: 'WAITING...',
+      };
+    }
     const status = request.status || 0;
     if (status === 0) return { bg: 'bg-app-danger-muted text-app-danger border-app-danger/40', label: 'FAILED' };
     if (status >= 200 && status < 300) return { bg: 'bg-app-success-muted text-app-success border-app-success/40', label: `${status} OK` };
@@ -286,7 +293,17 @@ export const RequestDetailDrawer: React.FC<RequestDetailDrawerProps> = ({
                 </span>
               </div>
 
-              {displayResponseBody ? (
+              {request.isPending ? (
+                <div className="dm-drawer-response-waiting p-6 text-center text-xs text-app-warning bg-app-surface rounded border border-app-warning/40 flex flex-col items-center gap-2">
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <p className="font-semibold">Waiting for response...</p>
+                  <p className="text-[11px] text-app-muted">
+                    {request.wasThrottled && request.throttleDelayMs
+                      ? `Rule matched (+${request.throttleDelayMs}ms delay). Inspect Payload or Headers while waiting.`
+                      : 'Request is currently in flight. This view will update automatically.'}
+                  </p>
+                </div>
+              ) : displayResponseBody ? (
                 <JsonViewer data={displayResponseBody} />
               ) : (
                 <div className="dm-drawer-response-empty p-6 text-center text-xs text-app-muted bg-app-surface rounded border border-app-border">

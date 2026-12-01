@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   Trash2,
@@ -8,6 +8,7 @@ import {
   Clock,
   Zap,
   Sliders,
+  Loader2,
 } from 'lucide-react';
 import { CapturedRequest } from '../utils/types';
 import { RequestDetailDrawer } from './RequestDetailDrawer';
@@ -57,6 +58,16 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
 
+  const hasPending = useMemo(() => requests.some((r) => r.isPending), [requests]);
+  const [nowTs, setNowTs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!hasPending) return;
+    setNowTs(Date.now());
+    const timer = setInterval(() => setNowTs(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, [hasPending]);
+
   // Filter requests
   const filteredRequests = useMemo(() => {
     return requests.filter((req) => {
@@ -65,7 +76,9 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
         const query = searchQuery.toLowerCase();
         const matchesUrl = req.url.toLowerCase().includes(query);
         const matchesMethod = req.method.toLowerCase().includes(query);
-        const matchesStatus = String(req.status || '').includes(query);
+        const matchesStatus = req.isPending
+          ? 'waiting pending'.includes(query)
+          : String(req.status || '').includes(query);
         const matchesBody = req.responseBody?.toLowerCase().includes(query);
         if (!matchesUrl && !matchesMethod && !matchesStatus && !matchesBody) {
           return false;
@@ -77,18 +90,23 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
         return false;
       }
 
-      // Status
-      if (statusFilter === '2xx' && (req.status === undefined || req.status < 200 || req.status >= 300)) {
-        return false;
-      }
-      if (statusFilter === '4xx' && (req.status === undefined || req.status < 400 || req.status >= 500)) {
-        return false;
-      }
-      if (statusFilter === '5xx' && (req.status === undefined || req.status < 500)) {
-        return false;
-      }
-      if (statusFilter === 'ERR' && (req.status !== 0 && !req.error)) {
-        return false;
+      // Pending requests only appear under ALL status filter
+      if (req.isPending) {
+        if (statusFilter !== 'ALL') return false;
+      } else {
+        // Status
+        if (statusFilter === '2xx' && (req.status === undefined || req.status < 200 || req.status >= 300)) {
+          return false;
+        }
+        if (statusFilter === '4xx' && (req.status === undefined || req.status < 400 || req.status >= 500)) {
+          return false;
+        }
+        if (statusFilter === '5xx' && (req.status === undefined || req.status < 500)) {
+          return false;
+        }
+        if (statusFilter === 'ERR' && (req.status !== 0 && !req.error)) {
+          return false;
+        }
       }
 
       // Type
@@ -341,11 +359,18 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
                       </span>
 
                       {/* Status Badge */}
-                      <span
-                        className={`dm-apitrace-status-badge px-1.5 py-0.2 rounded text-[10px] font-bold font-mono border ${statusColor}`}
-                      >
-                        {req.status !== undefined && req.status > 0 ? req.status : 'ERR'}
-                      </span>
+                      {req.isPending ? (
+                        <span className="dm-apitrace-status-badge dm-apitrace-waiting-badge inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-bold font-mono border bg-app-warning-muted text-app-warning border-app-warning/40">
+                          <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                          <span>WAIT</span>
+                        </span>
+                      ) : (
+                        <span
+                          className={`dm-apitrace-status-badge px-1.5 py-0.2 rounded text-[10px] font-bold font-mono border ${getStatusColor(req.status)}`}
+                        >
+                          {req.status !== undefined && req.status > 0 ? req.status : 'ERR'}
+                        </span>
+                      )}
 
                       {/* URL / Path */}
                       <span
@@ -378,19 +403,25 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
                         </span>
                       )}
 
-                      {/* Duration */}
-                      {req.duration !== undefined && (
-                        <span
-                          className={`dm-apitrace-duration font-mono text-[11px] font-semibold ${
-                            req.isSlow
-                              ? 'text-app-danger font-bold'
-                              : req.duration > 300
-                              ? 'text-app-warning'
-                              : 'text-app-muted'
-                          }`}
-                        >
-                          {req.duration}ms
+                      {/* Duration / Live Elapsed */}
+                      {req.isPending ? (
+                        <span className="dm-apitrace-waiting-duration font-mono text-[11px] font-semibold text-app-warning animate-pulse">
+                          {formatElapsedDuration(nowTs - req.startTime)}
                         </span>
+                      ) : (
+                        req.duration !== undefined && (
+                          <span
+                            className={`dm-apitrace-duration font-mono text-[11px] font-semibold ${
+                              req.isSlow
+                                ? 'text-app-danger font-bold'
+                                : req.duration > 300
+                                ? 'text-app-warning'
+                                : 'text-app-muted'
+                            }`}
+                          >
+                            {req.duration}ms
+                          </span>
+                        )
                       )}
 
                       <span className="dm-apitrace-timestamp text-[10px] text-app-faint font-mono">
@@ -442,6 +473,12 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
     </div>
   );
 };
+
+function formatElapsedDuration(elapsedMs: number): string {
+  const safeMs = Math.max(0, Math.round(elapsedMs));
+  if (safeMs < 1000) return `${safeMs}ms`;
+  return `${(safeMs / 1000).toFixed(1)}s`;
+}
 
 function getStatusColor(status?: number): string {
   if (!status || status === 0) return 'bg-app-danger-muted text-app-danger border-app-danger/40';
