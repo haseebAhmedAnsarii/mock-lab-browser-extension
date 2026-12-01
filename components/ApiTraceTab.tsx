@@ -9,11 +9,13 @@ import {
   Zap,
   Sliders,
   Loader2,
+  ShieldCheck,
 } from 'lucide-react';
 import { CapturedRequest } from '../utils/types';
 import { RequestDetailDrawer } from './RequestDetailDrawer';
 import { exportRequestsAsJson, downloadFile } from '../utils/curl';
 import { requestsToHar } from '../utils/har';
+import { sanitizeCapturedRequest } from '../utils/sanitizer';
 
 interface ApiTraceTabProps {
   requests: CapturedRequest[];
@@ -124,22 +126,33 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
   }, [requests, searchQuery, selectedMethod, statusFilter, typeFilter, onlySlow]);
 
   const selectedRequest = requests.find((r) => r.id === selectedRequestId);
+  const [sanitizeExports, setSanitizeExports] = useState(true);
 
   const handleExportJson = () => {
     if (requests.length === 0) return;
-    const jsonStr = exportRequestsAsJson(requests);
+    const payload = sanitizeExports
+      ? requests.map((req) => sanitizeCapturedRequest(req))
+      : requests;
+    const jsonStr = exportRequestsAsJson(payload);
     const filename = `apitrace-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
     downloadFile(jsonStr, filename);
-    onNotify?.(`Exported ${requests.length} requests as JSON`);
+    onNotify?.(
+      `Exported ${requests.length} requests as ${sanitizeExports ? 'sanitized ' : ''}JSON`
+    );
   };
 
   const handleExportHar = () => {
     if (requests.length === 0) return;
-    const harData = requestsToHar(requests);
+    const payload = sanitizeExports
+      ? requests.map((req) => sanitizeCapturedRequest(req))
+      : requests;
+    const harData = requestsToHar(payload);
     const harStr = JSON.stringify(harData, null, 2);
     const filename = `apitrace-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.har`;
     downloadFile(harStr, filename, 'application/json');
-    onNotify?.(`Exported ${requests.length} requests as HAR 1.2`);
+    onNotify?.(
+      `Exported ${requests.length} requests as ${sanitizeExports ? 'sanitized ' : ''}HAR 1.2`
+    );
   };
 
   const methods = ['ALL', 'GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
@@ -217,10 +230,35 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
             )}
 
             <button
+              type="button"
+              onClick={() => setSanitizeExports((prev) => !prev)}
+              aria-pressed={sanitizeExports}
+              className={`dm-apitrace-sanitize-btn flex items-center gap-1 px-2 py-1.5 rounded border transition-colors text-xs font-semibold ${
+                sanitizeExports
+                  ? 'bg-app-primary/15 border-app-primary/40 text-app-primary hover:bg-app-primary/20'
+                  : 'bg-app-bg hover:bg-app-elevated border-app-border text-app-muted hover:text-app-text'
+              }`}
+              title={
+                sanitizeExports
+                  ? 'Sanitize Exports ON: masks sensitive headers, query params, and payload fields in HAR/JSON exports (click to export raw values)'
+                  : 'Sanitize Exports OFF: exports raw unmasked headers, query params, and payloads (click to enable masking)'
+              }
+            >
+              <ShieldCheck className="dm-apitrace-sanitize-icon w-3.5 h-3.5" />
+              <span className="dm-apitrace-sanitize-label">
+                {sanitizeExports ? 'Safe Export' : 'Raw Export'}
+              </span>
+            </button>
+
+            <button
               onClick={handleExportHar}
               disabled={requests.length === 0}
               className="dm-apitrace-export-har-btn flex items-center gap-1 px-2.5 py-1.5 rounded bg-app-bg hover:bg-app-elevated border border-app-border disabled:opacity-40 text-app-text transition-colors text-xs font-semibold"
-              title="Export captured requests as HAR (Chrome DevTools compatible)"
+              title={
+                sanitizeExports
+                  ? 'Export sanitized requests as HAR (Chrome DevTools compatible, sensitive fields masked)'
+                  : 'Export raw requests as HAR (Chrome DevTools compatible, unmasked)'
+              }
             >
               <Download className="dm-apitrace-export-har-icon w-3.5 h-3.5" />
               <span className="dm-apitrace-export-har-label">HAR</span>
@@ -230,7 +268,11 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
               onClick={handleExportJson}
               disabled={requests.length === 0}
               className="dm-apitrace-export-json-btn flex items-center gap-1 px-2.5 py-1.5 rounded bg-app-primary hover:bg-app-primary-hover disabled:opacity-40 text-white transition-colors text-xs font-semibold"
-              title="Export captured requests as JSON"
+              title={
+                sanitizeExports
+                  ? 'Export sanitized captured requests as JSON (sensitive fields masked)'
+                  : 'Export raw captured requests as JSON (unmasked)'
+              }
             >
               <span className="dm-apitrace-export-json-label">JSON</span>
             </button>

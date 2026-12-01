@@ -16,7 +16,13 @@ import { CapturedRequest } from '../utils/types';
 import { JsonViewer } from './JsonViewer';
 import { TypeScriptViewer } from './TypeScriptViewer';
 import { requestToCurl } from '../utils/curl';
-import { sanitizeHeaders, sanitizeBody } from '../utils/sanitizer';
+import {
+  sanitizeHeaders,
+  sanitizeBody,
+  sanitizeQueryParams,
+  sanitizeUrl,
+  sanitizeCapturedRequest,
+} from '../utils/sanitizer';
 
 interface RequestDetailDrawerProps {
   request: CapturedRequest;
@@ -55,7 +61,9 @@ export const RequestDetailDrawer: React.FC<RequestDetailDrawerProps> = ({
   };
 
   const statusBadge = getStatusBadge();
-  const curlCmd = requestToCurl(request);
+  const displayUrl = maskSensitive ? sanitizeUrl(request.url) : request.url;
+  const effectiveRequest = maskSensitive ? sanitizeCapturedRequest(request) : request;
+  const curlCmd = requestToCurl(effectiveRequest);
 
   const handleCopyCurl = () => {
     navigator.clipboard.writeText(curlCmd);
@@ -70,9 +78,13 @@ export const RequestDetailDrawer: React.FC<RequestDetailDrawerProps> = ({
     // Relative or invalid
   }
 
-  const queryParams = parsedUrl
+  const rawQueryParams = parsedUrl
     ? Array.from(parsedUrl.searchParams.entries())
     : [];
+
+  const queryParams = maskSensitive
+    ? sanitizeQueryParams(rawQueryParams)
+    : rawQueryParams;
 
   const sanitizedReqHeaders = maskSensitive
     ? sanitizeHeaders(request.requestHeaders)
@@ -156,9 +168,9 @@ export const RequestDetailDrawer: React.FC<RequestDetailDrawerProps> = ({
 
           <h3
             className="dm-drawer-url text-xs font-mono text-app-text break-all select-all font-medium leading-relaxed"
-            title={request.url}
+            title={displayUrl}
           >
-            {request.url}
+            {displayUrl}
           </h3>
 
           <div className="dm-drawer-actions flex items-center gap-1.5 mt-2.5 flex-wrap">
