@@ -8,6 +8,7 @@ import {
   Pencil,
   Check,
   X,
+  Braces,
 } from 'lucide-react';
 import { LatencyRule, LatencyRulePrefillRequest, RuleMethodFilter } from '../utils/types';
 
@@ -141,18 +142,41 @@ function getMockBadgeClasses(status: number): string {
   return 'bg-app-danger-muted text-app-danger border-app-danger/40';
 }
 
-/** Displays inline JSON syntax validity without blocking keystrokes on oversized payloads. */
-function renderJsonValidityBadge(raw: string): React.ReactNode {
+type JsonAnalysis =
+  | { state: 'empty' }
+  | { state: 'large' }
+  | { state: 'valid'; parsed: unknown }
+  | { state: 'invalid'; error: string };
+
+/** Inspects JSON syntax without blocking keystrokes on oversized payloads. */
+function analyzeJsonInput(raw: string): JsonAnalysis {
   const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (trimmed.length > MAX_LIVE_JSON_CHECK_BYTES) {
-    return <span className="text-[10px] text-app-muted font-mono">large payload</span>;
-  }
+  if (!trimmed) return { state: 'empty' };
+  if (trimmed.length > MAX_LIVE_JSON_CHECK_BYTES) return { state: 'large' };
   try {
-    JSON.parse(trimmed);
-    return <span className="text-[10px] text-app-success font-mono">✓ valid JSON</span>;
-  } catch {
-    return <span className="text-[10px] text-app-danger font-mono">✗ invalid JSON</span>;
+    return { state: 'valid', parsed: JSON.parse(trimmed) };
+  } catch (err) {
+    return { state: 'invalid', error: err instanceof Error ? err.message : 'Invalid JSON' };
+  }
+}
+
+function renderJsonValidityBadge(analysis: JsonAnalysis): React.ReactNode {
+  switch (analysis.state) {
+    case 'empty':
+      return null;
+    case 'large':
+      return <span className="text-[10px] text-app-muted font-mono">large payload</span>;
+    case 'valid':
+      return <span className="text-[10px] text-app-success font-mono">✓ valid JSON</span>;
+    case 'invalid':
+      return (
+        <span
+          className="text-[10px] text-app-danger font-mono"
+          title={analysis.error}
+        >
+          ✗ invalid JSON
+        </span>
+      );
   }
 }
 
@@ -259,6 +283,8 @@ const MockBodyField: React.FC<MockBodyFieldProps> = ({
   onChange,
   label = 'Custom Mock Response Body',
 }) => {
+  const [justFormatted, setJustFormatted] = useState(false);
+
   if (status <= 0) return null;
 
   if (NULL_BODY_STATUSES.has(status)) {
@@ -269,14 +295,63 @@ const MockBodyField: React.FC<MockBodyFieldProps> = ({
     );
   }
 
+  const analysis = analyzeJsonInput(value);
+  const canFormat = analysis.state === 'valid' || analysis.state === 'large';
+
+  const handleFormatJson = () => {
+    try {
+      const parsed = analysis.state === 'valid' ? analysis.parsed : JSON.parse(value);
+      onChange(JSON.stringify(parsed, null, 2));
+      setJustFormatted(true);
+      setTimeout(() => setJustFormatted(false), 1200);
+    } catch {
+      // Ignore if invalid JSON (e.g., invalid >200KB payload)
+    }
+  };
+
   return (
     <div className="dm-latency-mock-body-field">
-      <div className="flex items-center justify-between mb-1">
+      <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
         <label className="dm-latency-mock-body-label text-[11px] font-semibold text-app-muted">
           {label}{' '}
           <span className="text-app-faint font-normal">(JSON — optional)</span>
         </label>
-        {renderJsonValidityBadge(value)}
+        <div className="dm-latency-mock-body-tools flex items-center gap-2">
+          {renderJsonValidityBadge(analysis)}
+          <button
+            type="button"
+            onClick={handleFormatJson}
+            disabled={!canFormat}
+            title={
+              analysis.state === 'invalid'
+                ? `Cannot format: ${analysis.error}`
+                : 'Pretty-print JSON (2 spaces)'
+            }
+            className="dm-latency-format-json-btn inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-app-bg hover:bg-app-elevated text-app-text border border-app-border hover:border-app-border-focus disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            {justFormatted ? (
+              <>
+                <Check className="w-2.5 h-2.5 text-app-success" />
+                <span className="text-app-success">Formatted</span>
+              </>
+            ) : (
+              <>
+                <Braces className="w-2.5 h-2.5 text-app-primary" />
+                <span>Format JSON</span>
+              </>
+            )}
+          </button>
+          {value.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onChange('')}
+              title="Clear mock response body"
+              className="dm-latency-clear-body-btn px-1.5 py-0.5 rounded text-[10px] font-mono text-app-muted hover:text-app-danger bg-app-bg hover:bg-app-elevated border border-app-border transition-colors"
+            >
+              Clear
+            </button>
+          )}
+        </div>
       </div>
       <textarea
         rows={4}
