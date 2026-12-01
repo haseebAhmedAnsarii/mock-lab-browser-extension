@@ -141,6 +141,7 @@ const ContentApp: React.FC = () => {
   const requestsCountRef = useRef(requests.length);
   requestsCountRef.current = requests.length;
   const seenRequestIdsRef = useRef<Set<string>>(new Set());
+  const lastSyncedRulesJsonRef = useRef<string>(JSON.stringify(DEFAULT_RULES));
 
   const broadcastConfig = (currentRules: LatencyRule[], recording: boolean) => {
     try {
@@ -167,6 +168,8 @@ const ContentApp: React.FC = () => {
         if (!isExtensionValid()) return;
         if (res?.chaos_latency_rules && Array.isArray(res.chaos_latency_rules)) {
           const uniqueRules = deduplicateRules(res.chaos_latency_rules);
+          rulesRef.current = uniqueRules;
+          lastSyncedRulesJsonRef.current = JSON.stringify(uniqueRules);
           setRules(uniqueRules);
           // Persist cleaned-up rules if duplicates existed previously
           if (uniqueRules.length !== res.chaos_latency_rules.length) {
@@ -175,12 +178,16 @@ const ContentApp: React.FC = () => {
           broadcastConfig(uniqueRules, isRecordingRef.current);
         } else {
           // Broadcast defaults if no storage exists
+          rulesRef.current = DEFAULT_RULES;
+          lastSyncedRulesJsonRef.current = JSON.stringify(DEFAULT_RULES);
           broadcastConfig(DEFAULT_RULES, isRecordingRef.current);
         }
         if (typeof res?.chaos_panel_open === 'boolean') {
+          isOpenRef.current = res.chaos_panel_open;
           setIsOpen(res.chaos_panel_open);
         }
         if (res?.chaos_panel_dock === 'left' || res?.chaos_panel_dock === 'right') {
+          dockSideRef.current = res.chaos_panel_dock;
           setDockSide(res.chaos_panel_dock);
         }
       });
@@ -193,9 +200,27 @@ const ContentApp: React.FC = () => {
       areaName: string
     ) => {
       if (areaName !== 'local') return;
-      const nextDock = changes.chaos_panel_dock?.newValue;
-      if (nextDock === 'left' || nextDock === 'right') {
-        setDockSide(nextDock);
+
+      if (changes.chaos_panel_dock) {
+        const nextDock = changes.chaos_panel_dock.newValue;
+        if (nextDock === 'left' || nextDock === 'right') {
+          dockSideRef.current = nextDock;
+          setDockSide(nextDock);
+        }
+      }
+
+      if (changes.chaos_latency_rules) {
+        const rawNext = changes.chaos_latency_rules.newValue;
+        const syncedRules = Array.isArray(rawNext)
+          ? deduplicateRules(rawNext)
+          : DEFAULT_RULES;
+        const syncedJson = JSON.stringify(syncedRules);
+        if (syncedJson !== lastSyncedRulesJsonRef.current) {
+          lastSyncedRulesJsonRef.current = syncedJson;
+          rulesRef.current = syncedRules;
+          setRules(syncedRules);
+          broadcastConfig(syncedRules, isRecordingRef.current);
+        }
       }
     };
 
@@ -217,9 +242,11 @@ const ContentApp: React.FC = () => {
 
   const handleUpdateRules = (updatedRules: LatencyRule[]) => {
     const uniqueRules = deduplicateRules(updatedRules);
+    rulesRef.current = uniqueRules;
+    lastSyncedRulesJsonRef.current = JSON.stringify(uniqueRules);
     setRules(uniqueRules);
     safeStorageSet({ chaos_latency_rules: uniqueRules });
-    broadcastConfig(uniqueRules, isRecording);
+    broadcastConfig(uniqueRules, isRecordingRef.current);
   };
 
   const handleToggleRecording = () => {

@@ -41,11 +41,44 @@ export default function App() {
 
   useEffect(() => {
     fetchTabStats();
-    chrome.storage.local.get('chaos_panel_dock', (res) => {
-      if (res?.chaos_panel_dock === 'left' || res?.chaos_panel_dock === 'right') {
-        setStats((prev) => ({ ...prev, dockSide: res.chaos_panel_dock }));
-      }
+    chrome.storage.local.get(['chaos_panel_dock', 'chaos_latency_rules'], (res) => {
+      setStats((prev) => ({
+        ...prev,
+        dockSide:
+          res?.chaos_panel_dock === 'left' || res?.chaos_panel_dock === 'right'
+            ? res.chaos_panel_dock
+            : prev.dockSide,
+        activeRulesCount: Array.isArray(res?.chaos_latency_rules)
+          ? res.chaos_latency_rules.filter((r: any) => r?.enabled).length
+          : prev.activeRulesCount,
+      }));
     });
+
+    const handleStorageChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string
+    ) => {
+      if (areaName !== 'local') return;
+      setStats((prev) => {
+        const next = { ...prev };
+        const dock = changes.chaos_panel_dock?.newValue;
+        if (dock === 'left' || dock === 'right') {
+          next.dockSide = dock;
+        }
+        if (changes.chaos_latency_rules) {
+          const rules = changes.chaos_latency_rules.newValue;
+          next.activeRulesCount = Array.isArray(rules)
+            ? rules.filter((r: any) => r?.enabled).length
+            : 0;
+        }
+        return next;
+      });
+    };
+
+    chrome.storage.onChanged.addListener(handleStorageChange);
+    return () => {
+      chrome.storage.onChanged.removeListener(handleStorageChange);
+    };
   }, []);
 
   const sendTabMessage = (msg: any, successFeedback: string) => {

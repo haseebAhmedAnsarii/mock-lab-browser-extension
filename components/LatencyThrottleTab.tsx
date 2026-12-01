@@ -402,6 +402,20 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
   const rulesRef = useRef(rules);
   rulesRef.current = rules;
 
+  // Reset active edit/delete target if another tab deletes that rule via cross-tab sync
+  useEffect(() => {
+    if (editingRuleId && !rules.some((r) => r.id === editingRuleId)) {
+      setEditingRuleId(null);
+      setEditMethod('ALL');
+      setEditStatusDraft({ ...DEFAULT_MOCK_STATUS_DRAFT });
+      setEditMockBody('');
+      setEditPatternError('');
+    }
+    if (deletingRuleId && !rules.some((r) => r.id === deletingRuleId)) {
+      setDeletingRuleId(null);
+    }
+  }, [rules, editingRuleId, deletingRuleId]);
+
   useEffect(() => {
     if (!rulePrefill || lastPrefillIdRef.current === rulePrefill.id) return;
     lastPrefillIdRef.current = rulePrefill.id;
