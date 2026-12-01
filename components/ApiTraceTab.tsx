@@ -7,6 +7,7 @@ import {
   Play,
   Clock,
   Zap,
+  Sliders,
 } from 'lucide-react';
 import { CapturedRequest } from '../utils/types';
 import { RequestDetailDrawer } from './RequestDetailDrawer';
@@ -19,6 +20,7 @@ interface ApiTraceTabProps {
   onToggleRecording: () => void;
   onClearRequests: () => void;
   onReplayRequest?: (req: CapturedRequest) => void;
+  onMockRoute?: (req: CapturedRequest) => void;
   onNotify?: (msg: string) => void;
   // Filter state lifted to parent so it survives tab switches
   searchQuery: string;
@@ -39,6 +41,7 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
   onToggleRecording,
   onClearRequests,
   onReplayRequest,
+  onMockRoute,
   onNotify,
   searchQuery,
   setSearchQuery,
@@ -323,7 +326,7 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
                   <div
                     key={req.id}
                     onClick={() => setSelectedRequestId(req.id)}
-                    className={`dm-apitrace-request-row flex items-center justify-between gap-3 p-3 text-xs cursor-pointer transition-colors ${
+                    className={`dm-apitrace-request-row group flex items-center justify-between gap-3 p-3 text-xs cursor-pointer transition-colors ${
                       isSelected
                         ? 'bg-app-elevated border-l-2 border-app-primary'
                         : 'hover:bg-app-surface'
@@ -354,6 +357,21 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
                     </div>
 
                     <div className="dm-apitrace-request-timing flex items-center gap-2 shrink-0">
+                      {onMockRoute && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onMockRoute(req);
+                          }}
+                          className="dm-apitrace-row-mock-btn hidden group-hover:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-app-elevated text-app-primary border border-app-border hover:border-app-border-focus transition-colors"
+                          title="Mock this route in Route Latency tab"
+                        >
+                          <Sliders className="w-3 h-3" />
+                          <span>Mock</span>
+                        </button>
+                      )}
+
                       {req.wasThrottled && (
                         <span className="dm-apitrace-throttle-indicator text-[10px] font-mono text-app-warning" title="Throttled">
                           ⏱️
@@ -396,6 +414,7 @@ export const ApiTraceTab: React.FC<ApiTraceTabProps> = ({
             <RequestDetailDrawer
               request={selectedRequest}
               onClose={() => setSelectedRequestId(null)}
+              onMockRoute={onMockRoute}
               onReplay={(req) => {
                 onReplayRequest?.(req);
                 onNotify?.(`Replaying ${req.method} request...`);

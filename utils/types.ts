@@ -41,6 +41,20 @@ export interface LatencyRule {
   simulateOffline?: boolean; // simulates network connection drop / TypeError
 }
 
+export interface LatencyRulePrefill {
+  name: string;
+  method: RuleMethodFilter;
+  urlPattern: string;
+  delayMs: number;
+  mockStatus: number;
+  mockBody: string;
+}
+
+export interface LatencyRulePrefillRequest {
+  id: number;
+  prefill: LatencyRulePrefill;
+}
+
 export type TextStressPresetCategory =
   | 'extreme_length'
   | 'overflow_words'

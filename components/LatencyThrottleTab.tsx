@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Clock,
   Plus,
@@ -9,12 +9,14 @@ import {
   Check,
   X,
 } from 'lucide-react';
-import { LatencyRule, RuleMethodFilter } from '../utils/types';
+import { LatencyRule, LatencyRulePrefillRequest, RuleMethodFilter } from '../utils/types';
 
 interface LatencyThrottleTabProps {
   rules: LatencyRule[];
   onUpdateRules: (rules: LatencyRule[]) => void;
   onNotify?: (message: string) => void;
+  rulePrefill?: LatencyRulePrefillRequest | null;
+  onConsumePrefill?: () => void;
 }
 
 const HTTP_METHOD_OPTIONS: { value: RuleMethodFilter; label: string }[] = [
@@ -295,6 +297,8 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
   rules,
   onUpdateRules,
   onNotify,
+  rulePrefill,
+  onConsumePrefill,
 }) => {
   const [newRuleName, setNewRuleName] = useState('');
   const [newMethod, setNewMethod] = useState<RuleMethodFilter>('ALL');
@@ -316,6 +320,61 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
   const [editStatusDraft, setEditStatusDraft] = useState<MockStatusDraft>(DEFAULT_MOCK_STATUS_DRAFT);
   const [editMockBody, setEditMockBody] = useState('');
   const [editPatternError, setEditPatternError] = useState('');
+
+  const addFormRef = useRef<HTMLFormElement | null>(null);
+  const editRowRef = useRef<HTMLDivElement | null>(null);
+  const lastPrefillIdRef = useRef<number | null>(null);
+  const rulesRef = useRef(rules);
+  rulesRef.current = rules;
+
+  useEffect(() => {
+    if (!rulePrefill || lastPrefillIdRef.current === rulePrefill.id) return;
+    lastPrefillIdRef.current = rulePrefill.id;
+
+    const { prefill } = rulePrefill;
+    const targetMethod = normalizeRuleMethod(prefill.method);
+    const targetPattern = prefill.urlPattern.trim().toLowerCase();
+
+    const existing = rulesRef.current.find(
+      (r) =>
+        normalizeRuleMethod(r.method) === targetMethod &&
+        r.urlPattern.trim().toLowerCase() === targetPattern
+    );
+
+    setDeletingRuleId(null);
+
+    if (existing) {
+      setShowAddForm(false);
+      setEditingRuleId(existing.id);
+      setEditName(existing.name);
+      setEditMethod(targetMethod);
+      setEditPattern(existing.urlPattern);
+      setEditDelay(existing.delayMs);
+      setEditStatusDraft(createDraftFromStatus(prefill.mockStatus));
+      setEditMockBody(prefill.mockBody || existing.mockBody || '');
+      setEditPatternError('');
+      onNotify?.(`Opened existing ${targetMethod} rule with captured response`);
+      requestAnimationFrame(() => {
+        editRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    } else {
+      setEditingRuleId(null);
+      setShowAddForm(true);
+      setNewRuleName(prefill.name);
+      setNewMethod(targetMethod);
+      setNewPattern(prefill.urlPattern);
+      setPatternError('');
+      setNewDelay(prefill.delayMs);
+      setNewStatusDraft(createDraftFromStatus(prefill.mockStatus));
+      setNewMockBody(prefill.mockBody);
+      onNotify?.(`Pre-filled ${targetMethod} mock rule from trace — review & save`);
+      requestAnimationFrame(() => {
+        addFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    }
+
+    onConsumePrefill?.();
+  }, [rulePrefill, onConsumePrefill, onNotify]);
 
   const startEdit = (rule: LatencyRule) => {
     setEditingRuleId(rule.id);
@@ -591,6 +650,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
       {/* Add New Rule Form */}
       {showAddForm && (
         <form
+          ref={addFormRef}
           onSubmit={handleAddRule}
           className="dm-latency-add-form p-4 bg-app-surface rounded-lg border border-app-border-focus space-y-3.5"
         >
@@ -854,7 +914,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
                 </div>
               ) : (
                 /* ── Edit mode ── */
-                <div className="dm-latency-edit-form p-3.5 space-y-3">
+                <div ref={editRowRef} className="dm-latency-edit-form p-3.5 space-y-3">
                   <div className="flex items-center justify-between mb-0.5">
                     <span className="text-[11px] font-bold text-app-primary uppercase tracking-wider">Editing Rule</span>
                     <button onClick={cancelEdit} className="text-app-muted hover:text-app-text transition-colors">

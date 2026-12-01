@@ -9,6 +9,7 @@ import {
   Copy,
   Check,
   AlertCircle,
+  Sliders,
 } from 'lucide-react';
 import { CapturedRequest } from '../utils/types';
 import { JsonViewer } from './JsonViewer';
@@ -20,6 +21,7 @@ interface RequestDetailDrawerProps {
   request: CapturedRequest;
   onClose: () => void;
   onReplay?: (request: CapturedRequest) => void;
+  onMockRoute?: (request: CapturedRequest) => void;
 }
 
 type TabType = 'response' | 'request' | 'headers' | 'typescript' | 'curl';
@@ -28,6 +30,7 @@ export const RequestDetailDrawer: React.FC<RequestDetailDrawerProps> = ({
   request,
   onClose,
   onReplay,
+  onMockRoute,
 }) => {
   const [activeTab, setActiveTab] = useState<TabType>('response');
   const [copiedCurl, setCopiedCurl] = useState(false);
@@ -150,6 +153,48 @@ export const RequestDetailDrawer: React.FC<RequestDetailDrawerProps> = ({
           >
             {request.url}
           </h3>
+
+          <div className="dm-drawer-actions flex items-center gap-1.5 mt-2.5 flex-wrap">
+            {onMockRoute && (
+              <button
+                onClick={() => onMockRoute(request)}
+                className="dm-drawer-mock-route-btn flex items-center gap-1 px-2.5 py-1 rounded bg-app-primary hover:bg-app-primary-hover text-white transition-colors text-[11px] font-semibold"
+                title="Create or update a Route Latency / Mock Rule from this request"
+              >
+                <Sliders className="w-3 h-3" />
+                <span>Mock this Route</span>
+              </button>
+            )}
+
+            {onReplay && (
+              <button
+                onClick={() => {
+                  setIsReplaying(true);
+                  onReplay(request);
+                  setTimeout(() => setIsReplaying(false), 800);
+                }}
+                disabled={isReplaying}
+                className="dm-drawer-replay-btn flex items-center gap-1 px-2.5 py-1 rounded bg-app-surface hover:bg-app-elevated border border-app-border text-app-text disabled:opacity-60 transition-colors text-[11px] font-semibold"
+                title="Re-send this request from the page context"
+              >
+                <RefreshCw className={`w-3 h-3 ${isReplaying ? 'animate-spin text-app-primary' : ''}`} />
+                <span>{isReplaying ? 'Replaying...' : 'Replay'}</span>
+              </button>
+            )}
+
+            <button
+              onClick={() => setMaskSensitive(!maskSensitive)}
+              className={`dm-drawer-mask-btn flex items-center gap-1 px-2 py-1 rounded text-[11px] font-sans border transition-colors ${
+                maskSensitive
+                  ? 'bg-app-success-muted text-app-success border-app-success/40'
+                  : 'bg-app-surface text-app-muted border-app-border'
+              }`}
+              title="Toggle sanitization of passwords, bearer tokens, and cookies"
+            >
+              <ShieldCheck className="w-3 h-3 text-app-success" />
+              <span>{maskSensitive ? 'Masked' : 'Raw'}</span>
+            </button>
+          </div>
         </div>
 
         <button
@@ -161,9 +206,9 @@ export const RequestDetailDrawer: React.FC<RequestDetailDrawerProps> = ({
         </button>
       </div>
 
-      {/* Tabs and Actions Bar */}
-      <div className="dm-drawer-tabs-bar flex items-center justify-between px-3 pt-2 pb-1 border-b border-app-border bg-app-surface text-xs">
-        <div className="dm-drawer-tabs-list flex items-center gap-1.5 overflow-x-auto min-w-0 flex-1 pb-2 pt-0.5 mr-2">
+      {/* Tabs Bar */}
+      <div className="dm-drawer-tabs-bar flex items-center px-3 pt-2 pb-1 border-b border-app-border bg-app-surface text-xs">
+        <div className="dm-drawer-tabs-list flex items-center gap-1.5 overflow-x-auto min-w-0 flex-1 pb-2 pt-0.5">
           <button
             onClick={() => setActiveTab('response')}
             className={`dm-drawer-tab-btn shrink-0 whitespace-nowrap px-3 py-1 rounded font-medium transition-colors border ${
@@ -215,37 +260,6 @@ export const RequestDetailDrawer: React.FC<RequestDetailDrawerProps> = ({
           >
             cURL
           </button>
-        </div>
-
-        <div className="dm-drawer-actions flex items-center gap-2">
-          <button
-            onClick={() => setMaskSensitive(!maskSensitive)}
-            className={`dm-drawer-mask-btn flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-sans border transition-colors ${
-              maskSensitive
-                ? 'bg-app-success-muted text-app-success border-app-success/40'
-                : 'bg-app-bg text-app-muted border-app-border'
-            }`}
-            title="Toggle sanitization of passwords, bearer tokens, and cookies"
-          >
-            <ShieldCheck className="w-3 h-3 text-app-success" />
-            <span>{maskSensitive ? 'Masked' : 'Raw'}</span>
-          </button>
-
-          {onReplay && (
-            <button
-              onClick={() => {
-                setIsReplaying(true);
-                onReplay(request);
-                setTimeout(() => setIsReplaying(false), 800);
-              }}
-              disabled={isReplaying}
-              className="dm-drawer-replay-btn flex items-center gap-1 px-2.5 py-0.5 rounded bg-app-bg hover:bg-app-elevated border border-app-border text-app-text disabled:opacity-60 transition-colors text-[11px] font-semibold"
-              title="Re-send this request from the page context"
-            >
-              <RefreshCw className={`w-3 h-3 ${isReplaying ? 'animate-spin text-app-primary' : ''}`} />
-              <span>{isReplaying ? 'Replaying...' : 'Replay'}</span>
-            </button>
-          )}
         </div>
       </div>
 

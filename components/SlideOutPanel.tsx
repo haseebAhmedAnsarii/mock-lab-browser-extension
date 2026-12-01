@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Flame,
   Clock,
@@ -13,10 +13,73 @@ import {
   Layers,
   Sparkles,
 } from 'lucide-react';
-import { CapturedRequest, DockSide, LatencyRule } from '../utils/types';
+import {
+  CapturedRequest,
+  DockSide,
+  HttpMethod,
+  LatencyRule,
+  LatencyRulePrefill,
+  LatencyRulePrefillRequest,
+  RuleMethodFilter,
+} from '../utils/types';
 import { ChaosPaletteTab } from './ChaosPaletteTab';
 import { LatencyThrottleTab } from './LatencyThrottleTab';
 import { ApiTraceTab } from './ApiTraceTab';
+
+const RULE_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+
+function buildUrlPatternFromRequest(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl, window.location.origin);
+    if (parsed.pathname && parsed.pathname !== '/') {
+      return `*${parsed.pathname}*`;
+    }
+    return `*${parsed.origin}${parsed.pathname}*`;
+  } catch {
+    const clean = rawUrl.split('?')[0].trim();
+    return clean ? `*${clean}*` : rawUrl;
+  }
+}
+
+function formatCapturedBodyForMock(rawBody?: string | null): string {
+  if (!rawBody) return '';
+  const trimmed = rawBody.trim();
+  if (!trimmed || trimmed.startsWith('[Unreadable') || trimmed.startsWith('[Binary')) {
+    return '';
+  }
+  try {
+    return JSON.stringify(JSON.parse(trimmed), null, 2);
+  } catch {
+    return trimmed;
+  }
+}
+
+function buildRulePrefillFromRequest(req: CapturedRequest): LatencyRulePrefill {
+  const upperMethod = (req.method || 'GET').toUpperCase();
+  const method: RuleMethodFilter = RULE_METHODS.includes(upperMethod as HttpMethod)
+    ? (upperMethod as HttpMethod)
+    : 'ALL';
+
+  const urlPattern = buildUrlPatternFromRequest(req.url);
+  let shortPath = req.url;
+  try {
+    shortPath = new URL(req.url, window.location.origin).pathname;
+  } catch {
+    shortPath = req.url.split('?')[0];
+  }
+
+  const mockStatus = req.status && req.status >= 200 && req.status <= 599 ? req.status : 200;
+  const isNullBody = mockStatus === 204 || mockStatus === 205 || mockStatus === 304;
+
+  return {
+    name: `Mock ${method === 'ALL' ? '' : method + ' '}${shortPath}`.trim(),
+    method,
+    urlPattern,
+    delayMs: req.throttleDelayMs && req.throttleDelayMs > 0 ? req.throttleDelayMs : 0,
+    mockStatus,
+    mockBody: isNullBody ? '' : formatCapturedBodyForMock(req.responseBody),
+  };
+}
 
 interface SlideOutPanelProps {
   requests: CapturedRequest[];
@@ -56,6 +119,8 @@ export const SlideOutPanel: React.FC<SlideOutPanelProps> = ({
   const [activeTab, setActiveTab] = useState<'chaos' | 'latency' | 'apitrace'>('chaos');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isFullWidth, setIsFullWidth] = useState(false);
+  const [rulePrefill, setRulePrefill] = useState<LatencyRulePrefillRequest | null>(null);
+  const prefillSeqRef = useRef(0);
 
   // APITrace filter state — lifted here so it survives tab switches
   const [traceSearch, setTraceSearch] = useState('');
@@ -64,9 +129,20 @@ export const SlideOutPanel: React.FC<SlideOutPanelProps> = ({
   const [traceType, setTraceType] = useState<'ALL' | 'fetch' | 'xhr'>('ALL');
   const [traceOnlySlow, setTraceOnlySlow] = useState(false);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-  };
+  }, []);
+
+  const handleMockRoute = useCallback((req: CapturedRequest) => {
+    const prefill = buildRulePrefillFromRequest(req);
+    prefillSeqRef.current += 1;
+    setRulePrefill({ id: prefillSeqRef.current, prefill });
+    setActiveTab('latency');
+  }, []);
+
+  const handleConsumePrefill = useCallback(() => {
+    setRulePrefill(null);
+  }, []);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -249,6 +325,8 @@ export const SlideOutPanel: React.FC<SlideOutPanelProps> = ({
                 rules={rules}
                 onUpdateRules={onUpdateRules}
                 onNotify={showToast}
+                rulePrefill={rulePrefill}
+                onConsumePrefill={handleConsumePrefill}
               />
             )}
             {activeTab === 'apitrace' && (
@@ -258,6 +336,7 @@ export const SlideOutPanel: React.FC<SlideOutPanelProps> = ({
                 onToggleRecording={onToggleRecording}
                 onClearRequests={onClearRequests}
                 onReplayRequest={onReplayRequest}
+                onMockRoute={handleMockRoute}
                 onNotify={showToast}
                 searchQuery={traceSearch}
                 setSearchQuery={setTraceSearch}
