@@ -300,6 +300,7 @@ const ContentApp: React.FC = () => {
 
       if (msg.type === 'TOGGLE_PANEL') {
         const next = !isOpenRef.current;
+        isOpenRef.current = next;
         setIsOpen(next);
         safeStorageSet({ chaos_panel_open: next });
         sendResponse({ success: true, isOpen: next });
@@ -307,6 +308,7 @@ const ContentApp: React.FC = () => {
       }
 
       if (msg.type === 'OPEN_PANEL') {
+        isOpenRef.current = true;
         setIsOpen(true);
         safeStorageSet({ chaos_panel_open: true });
         sendResponse({ success: true });

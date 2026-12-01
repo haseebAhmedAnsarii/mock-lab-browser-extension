@@ -42,6 +42,28 @@ export default defineBackground(() => {
     }
   });
 
+  // Handle keyboard shortcut commands (Alt+Shift+X -> toggle-slideout)
+  chrome.commands.onCommand.addListener(async (command, tab) => {
+    if (command !== 'toggle-slideout') return;
+
+    let targetTabId = tab?.id;
+    if (targetTabId === undefined) {
+      const [activeTab] = await chrome.tabs.query({
+        active: true,
+        lastFocusedWindow: true,
+      });
+      targetTabId = activeTab?.id;
+    }
+
+    if (targetTabId === undefined) return;
+
+    try {
+      await chrome.tabs.sendMessage(targetTabId, { type: 'TOGGLE_PANEL' });
+    } catch {
+      // Tab may be restricted (e.g. chrome://) or still needs a refresh after install/reload
+    }
+  });
+
   // Clean up tab stats on tab close
   chrome.tabs.onRemoved.addListener((tabId) => {
     tabRequestCounts.delete(tabId);

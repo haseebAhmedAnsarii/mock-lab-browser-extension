@@ -95,7 +95,7 @@ export const SlideOutPanel: React.FC<SlideOutPanelProps> = ({
           className={`dm-panel-dock-btn pointer-events-auto fixed bottom-6 z-[9999999] flex items-center gap-2.5 px-3.5 py-2.5 bg-app-bg hover:bg-app-surface text-app-text rounded-lg shadow-xl border border-app-border transition-all hover:border-app-border-focus font-sans ${
             dockSide === 'left' ? 'left-6' : 'right-6'
           }`}
-          title="Open Dev Mock & Chaos Testing Palette | APITrace"
+          title="Open Dev Mock & Chaos Testing Palette | APITrace (Alt+Shift+X)"
         >
           <div className="dm-panel-dock-label flex items-center gap-2">
             <span className="dm-panel-dock-icon w-5 h-5 rounded flex items-center justify-center bg-app-primary text-white text-[11px] font-bold">
@@ -185,7 +185,7 @@ export const SlideOutPanel: React.FC<SlideOutPanelProps> = ({
               <button
                 onClick={onToggleOpen}
                 className="dm-panel-close-btn p-1.5 rounded text-app-muted hover:text-app-text hover:bg-app-elevated transition-colors"
-                title="Close drawer"
+                title="Close drawer (Alt+Shift+X)"
               >
                 <X className="w-4 h-4" />
               </button>

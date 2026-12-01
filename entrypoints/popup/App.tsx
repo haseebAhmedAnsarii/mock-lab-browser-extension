@@ -123,6 +123,7 @@ export default function App() {
       <div className="dm-popup-launch-row flex items-center gap-1.5">
         <button
           onClick={handleTogglePanel}
+          title="Toggle slide-out drawer (Alt+Shift+X)"
           className="dm-popup-launch-btn flex-1 py-2.5 px-3 bg-app-text hover:bg-white text-app-bg rounded text-xs font-bold flex items-center justify-between transition-colors shadow-sm"
         >
           <span className="dm-popup-launch-btn-label flex items-center gap-2">
@@ -214,7 +215,7 @@ export default function App() {
           <ShieldCheck className="dm-popup-privacy-icon w-3 h-3 text-app-success" />
           <span className="dm-popup-privacy-label">Bearer/Cookie Masking Active</span>
         </span>
-        <span className="dm-popup-mv3-badge font-mono">MV3</span>
+        <span className="dm-popup-mv3-badge font-mono">Alt+Shift+X • MV3</span>
       </div>
     </div>
   );
