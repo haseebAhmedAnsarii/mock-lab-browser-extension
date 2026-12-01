@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Flame,
   RotateCcw,
@@ -15,15 +15,22 @@ import { domChaos } from '../utils/dom-chaos';
 
 interface ChaosPaletteTabProps {
   onNotify?: (message: string) => void;
+  isVisible?: boolean;
 }
 
-export const ChaosPaletteTab: React.FC<ChaosPaletteTabProps> = ({ onNotify }) => {
+export const ChaosPaletteTab: React.FC<ChaosPaletteTabProps> = ({ onNotify, isVisible = true }) => {
   const [selectedCategory, setSelectedCategory] = useState<TextStressPresetCategory | 'all'>('all');
   const [targetScope, setTargetScope] = useState<'headings' | 'paragraphs' | 'buttons' | 'inputs' | 'all'>('headings');
   const [customText, setCustomText] = useState('');
   const [isPickingElement, setIsPickingElement] = useState(false);
   const [pickedElement, setPickedElement] = useState<HTMLElement | null>(null);
   const [stats, setStats] = useState(domChaos.getModifiedCounts());
+
+  useEffect(() => {
+    if (isVisible) {
+      setStats(domChaos.getModifiedCounts());
+    }
+  }, [isVisible]);
 
   const categories: { id: TextStressPresetCategory | 'all'; label: string }[] = [
     { id: 'all', label: 'All Presets' },

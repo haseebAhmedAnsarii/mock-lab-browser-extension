@@ -117,10 +117,15 @@ export const SlideOutPanel: React.FC<SlideOutPanelProps> = ({
   onToggleDockSide,
 }) => {
   const [activeTab, setActiveTab] = useState<'chaos' | 'latency' | 'apitrace'>('chaos');
+  const [hasMountedPanel, setHasMountedPanel] = useState(isOpen);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isFullWidth, setIsFullWidth] = useState(false);
   const [rulePrefill, setRulePrefill] = useState<LatencyRulePrefillRequest | null>(null);
   const prefillSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (isOpen) setHasMountedPanel(true);
+  }, [isOpen]);
 
   // APITrace filter state — lifted here so it survives tab switches
   const [traceSearch, setTraceSearch] = useState('');
@@ -195,10 +200,13 @@ export const SlideOutPanel: React.FC<SlideOutPanelProps> = ({
         </button>
       )}
 
-      {/* Slide-Out Drawer Panel (Flat, Solid Architecture) */}
-      {isOpen && (
+      {/* Slide-Out Drawer Panel (Flat, Solid Architecture — stays mounted after first open to preserve drafts) */}
+      {hasMountedPanel && (
         <div
-          className={`dm-panel-root pointer-events-auto fixed top-0 h-full z-[9999999] bg-app-bg text-app-text shadow-2xl border-app-border flex flex-col font-sans transition-[width] duration-150 ${
+          aria-hidden={!isOpen}
+          className={`dm-panel-root pointer-events-auto fixed top-0 h-full z-[9999999] bg-app-bg text-app-text shadow-2xl border-app-border flex-col font-sans transition-[width] duration-150 ${
+            isOpen ? 'flex' : 'hidden'
+          } ${
             dockSide === 'left' ? 'left-0 border-r' : 'right-0 border-l'
           } ${
             isFullWidth ? 'w-full sm:w-[94vw]' : 'w-full sm:w-[680px]'
@@ -317,10 +325,23 @@ export const SlideOutPanel: React.FC<SlideOutPanelProps> = ({
             </div>
           </div>
 
-          {/* Active Tab Body */}
+          {/* Active Tab Body (keep tabs mounted so drafts, scroll, and selected requests survive tab switches) */}
           <div className="dm-panel-body flex-1 overflow-hidden relative bg-app-bg">
-            {activeTab === 'chaos' && <ChaosPaletteTab onNotify={showToast} />}
-            {activeTab === 'latency' && (
+            <div
+              aria-hidden={activeTab !== 'chaos'}
+              className={
+                activeTab === 'chaos' ? 'dm-panel-tab-pane absolute inset-0' : 'dm-panel-tab-pane hidden'
+              }
+            >
+              <ChaosPaletteTab onNotify={showToast} isVisible={isOpen && activeTab === 'chaos'} />
+            </div>
+
+            <div
+              aria-hidden={activeTab !== 'latency'}
+              className={
+                activeTab === 'latency' ? 'dm-panel-tab-pane absolute inset-0' : 'dm-panel-tab-pane hidden'
+              }
+            >
               <LatencyThrottleTab
                 rules={rules}
                 onUpdateRules={onUpdateRules}
@@ -328,8 +349,14 @@ export const SlideOutPanel: React.FC<SlideOutPanelProps> = ({
                 rulePrefill={rulePrefill}
                 onConsumePrefill={handleConsumePrefill}
               />
-            )}
-            {activeTab === 'apitrace' && (
+            </div>
+
+            <div
+              aria-hidden={activeTab !== 'apitrace'}
+              className={
+                activeTab === 'apitrace' ? 'dm-panel-tab-pane absolute inset-0' : 'dm-panel-tab-pane hidden'
+              }
+            >
               <ApiTraceTab
                 requests={requests}
                 isRecording={isRecording}
@@ -349,7 +376,7 @@ export const SlideOutPanel: React.FC<SlideOutPanelProps> = ({
                 onlySlow={traceOnlySlow}
                 setOnlySlow={setTraceOnlySlow}
               />
-            )}
+            </div>
           </div>
         </div>
       )}
