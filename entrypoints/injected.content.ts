@@ -39,21 +39,15 @@ export default defineContentScript({
       }
     }
 
-    // 1. Listen for rule/config updates and replay requests via window.postMessage
+    // Listen for rule/config updates and replay requests via window.postMessage
     window.addEventListener('message', (event) => {
+      if (event.source !== window) return;
       if (event.data?.source === 'DEV_MOCK_CONTENT') {
         if (event.data.type === 'UPDATE_CONFIG') {
           updateConfig(event.data.rules, event.data.monitoringEnabled);
         } else if (event.data.type === 'REPLAY_REQUEST') {
           executeReplay(event.data.request);
         }
-      }
-    });
-
-    // 2. Also listen via document CustomEvent as redundant backup for config updates
-    document.addEventListener('__DEV_CHAOS_CONFIG_EVENT__', (event: any) => {
-      if (event.detail && event.detail.rules) {
-        updateConfig(event.detail.rules, event.detail.monitoringEnabled);
       }
     });
 

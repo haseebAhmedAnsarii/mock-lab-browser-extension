@@ -143,7 +143,7 @@ const ContentApp: React.FC = () => {
 
   const broadcastConfig = (currentRules: LatencyRule[], recording: boolean) => {
     try {
-      // 1. Post to page world via window.postMessage
+      // Single validated communication channel to page MAIN world via window.postMessage
       window.postMessage(
         {
           source: 'DEV_MOCK_CONTENT',
@@ -152,16 +152,6 @@ const ContentApp: React.FC = () => {
           monitoringEnabled: recording,
         },
         '*'
-      );
-
-      // 2. Dispatch to shared document as backup
-      document.dispatchEvent(
-        new CustomEvent('__DEV_CHAOS_CONFIG_EVENT__', {
-          detail: {
-            rules: currentRules,
-            monitoringEnabled: recording,
-          },
-        })
       );
     } catch {
       // Ignore
@@ -274,6 +264,7 @@ const ContentApp: React.FC = () => {
   // Listen to intercepted API traffic and ready signals from injected script
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
+      if (event.source !== window) return;
       if (event.data?.source === 'DEV_MOCK_INJECTED') {
         if (event.data.type === 'READY') {
           // Injected script announced it is ready; reply immediately with latest rules!
