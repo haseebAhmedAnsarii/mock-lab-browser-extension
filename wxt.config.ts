@@ -8,11 +8,7 @@ export default defineConfig({
     description: 'UI stress & chaos testing palette, empty-state simulator, route latency throttle, and frontend API debugging assistant.',
     version: '1.0.0',
     permissions: [
-      'storage',
-      'activeTab',
-      'declarativeNetRequest',
-      'declarativeNetRequestFeedback',
-      'scripting'
+      'storage'
     ],
     host_permissions: ['<all_urls>'],
     action: {
