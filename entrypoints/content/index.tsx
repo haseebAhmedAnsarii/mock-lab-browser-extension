@@ -26,14 +26,17 @@ const DEFAULT_RULES: LatencyRule[] = [
 ];
 
 /**
- * Ensures configured route rules are strictly unique by URL pattern (case-insensitive).
+ * Ensures configured route rules are unique by HTTP method + URL pattern (case-insensitive).
  */
 function deduplicateRules(rawRules: LatencyRule[]): LatencyRule[] {
   const seen = new Set<string>();
   return rawRules.filter((r) => {
-    const key = r.urlPattern?.trim().toLowerCase();
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
+    const methodKey = (r.method || 'ALL').toUpperCase();
+    const patternKey = r.urlPattern?.trim().toLowerCase();
+    if (!patternKey) return false;
+    const compositeKey = `${methodKey}::${patternKey}`;
+    if (seen.has(compositeKey)) return false;
+    seen.add(compositeKey);
     return true;
   });
 }

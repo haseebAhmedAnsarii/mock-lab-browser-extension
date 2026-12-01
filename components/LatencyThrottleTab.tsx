@@ -9,12 +9,46 @@ import {
   Check,
   X,
 } from 'lucide-react';
-import { LatencyRule } from '../utils/types';
+import { LatencyRule, RuleMethodFilter } from '../utils/types';
 
 interface LatencyThrottleTabProps {
   rules: LatencyRule[];
   onUpdateRules: (rules: LatencyRule[]) => void;
   onNotify?: (message: string) => void;
+}
+
+const HTTP_METHOD_OPTIONS: { value: RuleMethodFilter; label: string }[] = [
+  { value: 'ALL', label: 'ALL Methods' },
+  { value: 'GET', label: 'GET' },
+  { value: 'POST', label: 'POST' },
+  { value: 'PUT', label: 'PUT' },
+  { value: 'PATCH', label: 'PATCH' },
+  { value: 'DELETE', label: 'DELETE' },
+  { value: 'HEAD', label: 'HEAD' },
+  { value: 'OPTIONS', label: 'OPTIONS' },
+];
+
+function normalizeRuleMethod(method?: string): RuleMethodFilter {
+  const upper = (method || 'ALL').toUpperCase();
+  const matched = HTTP_METHOD_OPTIONS.find((opt) => opt.value === upper);
+  return matched ? matched.value : 'ALL';
+}
+
+function getMethodBadgeClasses(method: RuleMethodFilter): string {
+  switch (method) {
+    case 'GET':
+      return 'bg-app-success-muted text-app-success border-app-success/40';
+    case 'POST':
+      return 'bg-app-elevated text-app-primary border-app-border';
+    case 'PUT':
+      return 'bg-app-warning-muted text-app-warning border-app-warning/40';
+    case 'DELETE':
+      return 'bg-app-danger-muted text-app-danger border-app-danger/40';
+    case 'PATCH':
+      return 'bg-app-elevated text-app-text border-app-border';
+    default:
+      return 'bg-app-bg text-app-muted border-app-border';
+  }
 }
 
 const MAX_LIVE_JSON_CHECK_BYTES = 200_000;
@@ -263,6 +297,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
   onNotify,
 }) => {
   const [newRuleName, setNewRuleName] = useState('');
+  const [newMethod, setNewMethod] = useState<RuleMethodFilter>('ALL');
   const [newPattern, setNewPattern] = useState('');
   const [patternError, setPatternError] = useState('');
   const [newDelay, setNewDelay] = useState(1500);
@@ -275,6 +310,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
   // Edit state
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+  const [editMethod, setEditMethod] = useState<RuleMethodFilter>('ALL');
   const [editPattern, setEditPattern] = useState('');
   const [editDelay, setEditDelay] = useState(0);
   const [editStatusDraft, setEditStatusDraft] = useState<MockStatusDraft>(DEFAULT_MOCK_STATUS_DRAFT);
@@ -284,6 +320,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
   const startEdit = (rule: LatencyRule) => {
     setEditingRuleId(rule.id);
     setEditName(rule.name);
+    setEditMethod(normalizeRuleMethod(rule.method));
     setEditPattern(rule.urlPattern);
     setEditDelay(rule.delayMs);
     setEditStatusDraft(createDraftFromStatus(rule.mockStatus));
@@ -294,6 +331,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
 
   const cancelEdit = () => {
     setEditingRuleId(null);
+    setEditMethod('ALL');
     setEditStatusDraft({ ...DEFAULT_MOCK_STATUS_DRAFT });
     setEditMockBody('');
     setEditPatternError('');
@@ -306,11 +344,15 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
       return;
     }
 
+    const targetMethod = normalizeRuleMethod(editMethod);
     const duplicate = rules.find(
-      (r) => r.id !== id && r.urlPattern.trim().toLowerCase() === trimmedPattern.toLowerCase()
+      (r) =>
+        r.id !== id &&
+        normalizeRuleMethod(r.method) === targetMethod &&
+        r.urlPattern.trim().toLowerCase() === trimmedPattern.toLowerCase()
     );
     if (duplicate) {
-      setEditPatternError(`Pattern already used by "${duplicate.name}".`);
+      setEditPatternError(`${targetMethod} pattern already used by "${duplicate.name}".`);
       return;
     }
 
@@ -328,6 +370,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
         ? {
             ...r,
             name: editName.trim() || `Throttle ${trimmedPattern}`,
+            method: targetMethod,
             urlPattern: trimmedPattern,
             delayMs: Number(editDelay) || 0,
             mockStatus: resolvedStatus,
@@ -338,6 +381,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
     onUpdateRules(next);
     onNotify?.(`Rule updated: ${editName.trim() || trimmedPattern}`);
     setEditingRuleId(null);
+    setEditMethod('ALL');
     setEditStatusDraft({ ...DEFAULT_MOCK_STATUS_DRAFT });
     setEditPatternError('');
   };
@@ -360,13 +404,16 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
     const trimmedPattern = newPattern.trim();
     if (!trimmedPattern) return;
 
-    // Ensure URL patterns are strictly unique
+    const targetMethod = normalizeRuleMethod(newMethod);
+    // Ensure method + URL pattern pairs are unique
     const existing = rules.find(
-      (r) => r.urlPattern.trim().toLowerCase() === trimmedPattern.toLowerCase()
+      (r) =>
+        normalizeRuleMethod(r.method) === targetMethod &&
+        r.urlPattern.trim().toLowerCase() === trimmedPattern.toLowerCase()
     );
     if (existing) {
-      setPatternError(`A rule for "${trimmedPattern}" already exists ("${existing.name}").`);
-      onNotify?.(`Duplicate pattern: a rule for "${trimmedPattern}" is already configured.`);
+      setPatternError(`A ${targetMethod} rule for "${trimmedPattern}" already exists ("${existing.name}").`);
+      onNotify?.(`Duplicate rule: a ${targetMethod} rule for "${trimmedPattern}" is already configured.`);
       return;
     }
 
@@ -382,6 +429,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
     const newRule: LatencyRule = {
       id: 'rule_' + Math.random().toString(36).substring(2, 9),
       name: newRuleName.trim() || `Throttle ${trimmedPattern}`,
+      method: targetMethod,
       urlPattern: trimmedPattern,
       delayMs: Number(newDelay) || 0,
       enabled: true,
@@ -394,6 +442,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
     onNotify?.(`Created route throttle rule: ${newRule.name} (+${newRule.delayMs}ms)`);
 
     setNewRuleName('');
+    setNewMethod('ALL');
     setNewPattern('');
     setPatternError('');
     setNewDelay(1500);
@@ -402,18 +451,22 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
     setShowAddForm(false);
   };
 
-  const handleQuickPreset = (preset: { name: string; pattern: string; delay: number; status?: number }) => {
+  const handleQuickPreset = (preset: { name: string; pattern: string; delay: number; status?: number; method?: RuleMethodFilter }) => {
     const trimmedPresetPattern = preset.pattern.trim().toLowerCase();
+    const presetMethod = normalizeRuleMethod(preset.method);
     const existingIndex = rules.findIndex(
-      (r) => r.urlPattern.trim().toLowerCase() === trimmedPresetPattern
+      (r) =>
+        normalizeRuleMethod(r.method) === presetMethod &&
+        r.urlPattern.trim().toLowerCase() === trimmedPresetPattern
     );
 
     if (existingIndex !== -1) {
-      // Update and activate existing rule to prevent duplicate pattern entries
+      // Update and activate existing rule to prevent duplicate method+pattern entries
       const next = [...rules];
       next[existingIndex] = {
         ...next[existingIndex],
         name: preset.name,
+        method: presetMethod,
         delayMs: preset.delay,
         mockStatus: preset.status,
         enabled: true,
@@ -424,6 +477,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
       const newRule: LatencyRule = {
         id: 'rule_' + Math.random().toString(36).substring(2, 9),
         name: preset.name,
+        method: presetMethod,
         urlPattern: preset.pattern,
         delayMs: preset.delay,
         enabled: true,
@@ -551,8 +605,8 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
             </button>
           </div>
 
-          <div className="dm-latency-form-row-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="dm-latency-name-field">
+          <div className="dm-latency-form-row-1 grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="dm-latency-name-field sm:col-span-4">
               <label className="dm-latency-name-label text-[11px] font-semibold text-app-muted block mb-1">
                 Rule Name
               </label>
@@ -565,7 +619,27 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
               />
             </div>
 
-            <div className="dm-latency-pattern-field">
+            <div className="dm-latency-method-field sm:col-span-3">
+              <label className="dm-latency-method-label text-[11px] font-semibold text-app-muted block mb-1">
+                HTTP Method
+              </label>
+              <select
+                value={newMethod}
+                onChange={(e) => {
+                  setNewMethod(e.target.value as RuleMethodFilter);
+                  if (patternError) setPatternError('');
+                }}
+                className="dm-latency-method-select w-full px-2.5 py-1.5 text-xs font-mono bg-app-bg border border-app-border rounded text-app-text focus:outline-none focus:border-app-border-focus"
+              >
+                {HTTP_METHOD_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="dm-latency-pattern-field sm:col-span-5">
               <label className="dm-latency-pattern-label text-[11px] font-semibold text-app-muted block mb-1">
                 URL Pattern / Substring / Glob
               </label>
@@ -690,7 +764,24 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
                     </button>
 
                     <div className="dm-latency-rule-details min-w-0">
-                      <div className="dm-latency-rule-badges flex items-center gap-2">
+                      <div className="dm-latency-rule-badges flex items-center gap-2 flex-wrap">
+                        {(() => {
+                          const ruleMethod = normalizeRuleMethod(rule.method);
+                          return (
+                            <span
+                              className={`dm-latency-method-badge px-1.5 py-0.2 rounded text-[10px] font-mono font-bold border ${getMethodBadgeClasses(
+                                ruleMethod
+                              )}`}
+                              title={
+                                ruleMethod === 'ALL'
+                                  ? 'Matches all HTTP methods'
+                                  : `Matches ${ruleMethod} requests only`
+                              }
+                            >
+                              {ruleMethod}
+                            </span>
+                          );
+                        })()}
                         <span className="dm-latency-rule-name text-xs font-bold text-app-text truncate">
                           {rule.name}
                         </span>
@@ -771,9 +862,9 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
                     </button>
                   </div>
 
-                  {/* Name + Pattern */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
+                  {/* Name + Method + Pattern */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <div className="sm:col-span-4">
                       <label className="text-[11px] font-semibold text-app-muted block mb-1">Rule Name</label>
                       <input
                         type="text"
@@ -783,7 +874,24 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
                         className="w-full px-3 py-1.5 text-xs bg-app-bg border border-app-border rounded text-app-text focus:outline-none focus:border-app-border-focus"
                       />
                     </div>
-                    <div>
+                    <div className="sm:col-span-3">
+                      <label className="text-[11px] font-semibold text-app-muted block mb-1">HTTP Method</label>
+                      <select
+                        value={editMethod}
+                        onChange={(e) => {
+                          setEditMethod(e.target.value as RuleMethodFilter);
+                          if (editPatternError) setEditPatternError('');
+                        }}
+                        className="dm-latency-edit-method-select w-full px-2.5 py-1.5 text-xs font-mono bg-app-bg border border-app-border rounded text-app-text focus:outline-none focus:border-app-border-focus"
+                      >
+                        {HTTP_METHOD_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-5">
                       <label className="text-[11px] font-semibold text-app-muted block mb-1">URL Pattern</label>
                       <input
                         type="text"

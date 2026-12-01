@@ -77,46 +77,63 @@ export default defineContentScript({
       });
     }
 
-    function findMatchingRule(url: string): LatencyRule | undefined {
-      return activeRules.find((rule) => {
-        if (!rule.enabled || !rule.urlPattern) return false;
-        const pattern = rule.urlPattern.trim();
-        if (!pattern) return false;
+    function doesUrlMatchRule(url: string, rule: LatencyRule): boolean {
+      if (!rule.enabled || !rule.urlPattern) return false;
+      const pattern = rule.urlPattern.trim();
+      if (!pattern) return false;
 
-        try {
-          const lowerUrl = url.toLowerCase();
-          const lowerPattern = pattern.toLowerCase();
+      try {
+        const lowerUrl = url.toLowerCase();
+        const lowerPattern = pattern.toLowerCase();
 
-          // 1. Direct substring match (case-insensitive)
-          if (lowerUrl.includes(lowerPattern)) {
-            return true;
-          }
-
-          // 2. Wildcard glob matching (* and ?)
-          if (pattern.includes('*') || pattern.includes('?')) {
-            let glob = pattern;
-            // If the wildcard doesn't start with http or *, allow matching anywhere in path/url
-            if (!glob.startsWith('*') && !glob.startsWith('http://') && !glob.startsWith('https://')) {
-              glob = '*' + glob;
-            }
-            if (!glob.endsWith('*')) {
-              glob = glob + '*';
-            }
-            const regexStr =
-              '^' +
-              glob
-                .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-                .replace(/\*/g, '.*')
-                .replace(/\?/g, '.') +
-              '$';
-            return new RegExp(regexStr, 'i').test(url);
-          }
-
-          return false;
-        } catch {
-          return false;
+        // 1. Direct substring match (case-insensitive)
+        if (lowerUrl.includes(lowerPattern)) {
+          return true;
         }
-      });
+
+        // 2. Wildcard glob matching (* and ?)
+        if (pattern.includes('*') || pattern.includes('?')) {
+          let glob = pattern;
+          // If the wildcard doesn't start with http or *, allow matching anywhere in path/url
+          if (!glob.startsWith('*') && !glob.startsWith('http://') && !glob.startsWith('https://')) {
+            glob = '*' + glob;
+          }
+          if (!glob.endsWith('*')) {
+            glob = glob + '*';
+          }
+          const regexStr =
+            '^' +
+            glob
+              .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+              .replace(/\*/g, '.*')
+              .replace(/\?/g, '.') +
+            '$';
+          return new RegExp(regexStr, 'i').test(url);
+        }
+
+        return false;
+      } catch {
+        return false;
+      }
+    }
+
+    function findMatchingRule(url: string, method: string = 'GET'): LatencyRule | undefined {
+      const reqMethod = (method || 'GET').toUpperCase();
+      // Prefer explicit HTTP method match over fallback 'ALL' rules
+      let fallbackAllMatch: LatencyRule | undefined;
+
+      for (const rule of activeRules) {
+        if (!doesUrlMatchRule(url, rule)) continue;
+        const ruleMethod = (rule.method || 'ALL').toUpperCase();
+        if (ruleMethod === reqMethod) {
+          return rule;
+        }
+        if (ruleMethod === 'ALL' && !fallbackAllMatch) {
+          fallbackAllMatch = rule;
+        }
+      }
+
+      return fallbackAllMatch;
     }
 
     function emitTraceEvent(data: CapturedRequest) {
@@ -192,8 +209,9 @@ export default defineContentScript({
         // Ignore parsing errors
       }
 
-      // Check Route-Level Latency & Chaos Rules
-      const matchingRule = findMatchingRule(url);
+      // Normalize method & check Route-Level Latency & Chaos Rules
+      method = (method || 'GET').toUpperCase();
+      const matchingRule = findMatchingRule(url, method);
       let wasThrottled = false;
       let throttleDelayMs = 0;
 
@@ -624,9 +642,10 @@ export default defineContentScript({
           virtualResponseText = '';
           virtualResponseXML = null;
           virtualResponseURL = '';
+          const normalizedMethod = (method || 'GET').toUpperCase();
           trace = {
             id: 'req_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now(),
-            method: (method || 'GET').toUpperCase(),
+            method: normalizedMethod,
             url: urlStr,
             requestHeaders: {} as Record<string, string>,
             startTime: 0,
@@ -634,7 +653,7 @@ export default defineContentScript({
             wasThrottled: false,
             throttleDelayMs: 0,
           };
-          matchingRule = findMatchingRule(urlStr);
+          matchingRule = findMatchingRule(urlStr, normalizedMethod);
           if (matchingRule) {
             trace.wasThrottled = true;
             trace.throttleDelayMs = matchingRule.delayMs || 0;

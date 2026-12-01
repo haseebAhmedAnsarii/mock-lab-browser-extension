@@ -1,5 +1,7 @@
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD' | 'OPTIONS';
 
+export type RuleMethodFilter = 'ALL' | HttpMethod;
+
 export type RequestType = 'fetch' | 'xhr';
 
 export type DockSide = 'left' | 'right';
@@ -29,6 +31,7 @@ export interface CapturedRequest {
 export interface LatencyRule {
   id: string;
   name: string;
+  method?: RuleMethodFilter; // 'ALL' or specific HTTP method (defaults to 'ALL')
   urlPattern: string; // glob or substring or regex
   delayMs: number; // synthetic latency in ms
   enabled: boolean;
