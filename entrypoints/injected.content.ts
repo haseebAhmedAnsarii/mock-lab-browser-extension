@@ -144,6 +144,141 @@ export default defineContentScript({
     // --------------------------------------------------------------------------
     // Intercept Fetch API
     // --------------------------------------------------------------------------
+    const MAX_CAPTURED_REQUEST_BYTES = 256 * 1024;
+    const BINARY_CONTENT_TYPE_RE =
+      /^(image|video|audio|font)\/|application\/(octet-stream|pdf|zip|gzip|wasm)/i;
+
+    function serializeFormData(fd: FormData): string {
+      const entries: Record<string, any> = {};
+      fd.forEach((val, key) => {
+        entries[key] = typeof val === 'string' ? val : `[File: ${val.name}]`;
+      });
+      return JSON.stringify(entries);
+    }
+
+    function extractFetchHeaders(headersInit?: HeadersInit): Record<string, string> {
+      const headers: Record<string, string> = {};
+      if (!headersInit) return headers;
+
+      if (headersInit instanceof Headers) {
+        headersInit.forEach((val, key) => {
+          headers[key] = val;
+        });
+      } else if (Array.isArray(headersInit)) {
+        for (const pair of headersInit) {
+          if (Array.isArray(pair) && pair.length >= 2) {
+            headers[pair[0]] = pair[1];
+          }
+        }
+      } else {
+        Object.assign(headers, headersInit);
+      }
+
+      return headers;
+    }
+
+    function extractSyncBody(body: BodyInit | null | undefined): string | null {
+      if (!body) return null;
+      if (typeof body === 'string') return body;
+      if (body instanceof URLSearchParams) return body.toString();
+      if (body instanceof FormData) return serializeFormData(body);
+      return '[Binary/Stream Body]';
+    }
+
+    async function readClonedRequestBody(
+      clonedReq: Request,
+      headers: Record<string, string>
+    ): Promise<string | null> {
+      try {
+        const contentType = (
+          clonedReq.headers.get('content-type') ||
+          Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ||
+          ''
+        ).toLowerCase();
+
+        if (contentType.includes('multipart/form-data')) {
+          try {
+            return serializeFormData(await clonedReq.formData());
+          } catch {
+            return '[Binary/Stream Body]';
+          }
+        }
+
+        if (contentType && BINARY_CONTENT_TYPE_RE.test(contentType)) {
+          clonedReq.body?.cancel().catch(() => {});
+          return '[Binary/Stream Body]';
+        }
+
+        if (!clonedReq.body) {
+          const text = await clonedReq.text();
+          return text || null;
+        }
+
+        const reader = clonedReq.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let totalBytes = 0;
+        let truncated = false;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+
+          if (totalBytes + value.byteLength > MAX_CAPTURED_REQUEST_BYTES) {
+            const remaining = MAX_CAPTURED_REQUEST_BYTES - totalBytes;
+            if (remaining > 0) {
+              chunks.push(value.subarray(0, remaining));
+              totalBytes += remaining;
+            }
+            truncated = true;
+            await reader.cancel().catch(() => {});
+            break;
+          }
+
+          chunks.push(value);
+          totalBytes += value.byteLength;
+        }
+
+        if (totalBytes === 0) return null;
+
+        const combined = new Uint8Array(totalBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+          combined.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+
+        const decoded = new TextDecoder().decode(combined);
+        return truncated ? `${decoded}\n...[Truncated]` : decoded;
+      } catch {
+        return '[Unreadable Request Body]';
+      }
+    }
+
+    // Timeout prevents unclosed duplex streams from hanging trace emission
+    function readClonedRequestBodyWithTimeout(
+      clonedReq: Request,
+      headers: Record<string, string>,
+      timeoutMs: number = 500
+    ): Promise<string | null> {
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          clonedReq.body?.cancel().catch(() => {});
+          resolve('[Streaming Request Body]');
+        }, timeoutMs);
+
+        readClonedRequestBody(clonedReq, headers)
+          .then((body) => {
+            clearTimeout(timer);
+            resolve(body);
+          })
+          .catch(() => {
+            clearTimeout(timer);
+            resolve('[Unreadable Request Body]');
+          });
+      });
+    }
+
     const originalFetch = window.fetch;
 
     window.fetch = async function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -157,8 +292,9 @@ export default defineContentScript({
 
       let url = '';
       let method = 'GET';
-      const requestHeaders: Record<string, string> = {};
+      let requestHeaders: Record<string, string> = {};
       let requestBody: string | null = null;
+      let clonedRequestForBody: Request | null = null;
 
       try {
         if (typeof input === 'string') {
@@ -167,41 +303,34 @@ export default defineContentScript({
           url = input.toString();
         } else if (input instanceof Request) {
           url = input.url;
-          method = input.method;
+          method = input.method || 'GET';
+          requestHeaders = extractFetchHeaders(input.headers);
         }
+
+        const hasExplicitInitBody = Boolean(init && 'body' in init && init.body !== undefined);
 
         if (init) {
           if (init.method) method = init.method.toUpperCase();
-          if (init.headers) {
-            if (init.headers instanceof Headers) {
-              init.headers.forEach((val, key) => {
-                requestHeaders[key] = val;
-              });
-            } else if (Array.isArray(init.headers)) {
-              init.headers.forEach(([k, v]) => {
-                requestHeaders[k] = v;
-              });
-            } else {
-              Object.assign(requestHeaders, init.headers);
-            }
+          // Fetch spec: init.headers replaces Request.headers when provided
+          if (init.headers !== undefined) {
+            requestHeaders = extractFetchHeaders(init.headers);
           }
-          if (init.body) {
-            if (typeof init.body === 'string') {
-              requestBody = init.body;
-            } else if (init.body instanceof FormData) {
-              const entries: Record<string, any> = {};
-              init.body.forEach((val, key) => {
-                entries[key] = typeof val === 'string' ? val : `[File: ${val.name}]`;
-              });
-              requestBody = JSON.stringify(entries);
-            } else {
-              requestBody = '[Binary/Stream Body]';
-            }
+          if (hasExplicitInitBody) {
+            requestBody = extractSyncBody(init.body);
           }
         }
+
+        // Clone synchronously before originalFetch consumes the Request body stream
+        if (!hasExplicitInitBody && input instanceof Request && input.body !== null && !input.bodyUsed) {
+          clonedRequestForBody = input.clone();
+        }
       } catch {
-        // Ignore parsing errors
+        // Ignore parsing/cloning errors so page fetch continues undisturbed
       }
+
+      const requestBodyPromise: Promise<string | null> = clonedRequestForBody
+        ? readClonedRequestBodyWithTimeout(clonedRequestForBody, requestHeaders)
+        : Promise.resolve(requestBody);
 
       // Normalize method & check Route-Level Latency & Chaos Rules
       method = (method || 'GET').toUpperCase();
@@ -234,6 +363,7 @@ export default defineContentScript({
             await new Promise((resolve) => setTimeout(resolve, matchingRule.delayMs));
           }
           const duration = Math.round(performance.now() - startTime);
+          const resolvedRequestBody = await requestBodyPromise;
           emitTraceEvent({
             id: requestId,
             url,
@@ -245,7 +375,7 @@ export default defineContentScript({
             status: 0,
             statusText: 'Offline Drop',
             requestHeaders,
-            requestBody,
+            requestBody: resolvedRequestBody,
             error: 'TypeError: Failed to fetch (simulated offline mode)',
             isSlow: duration > 500,
             wasThrottled,
@@ -267,6 +397,7 @@ export default defineContentScript({
             await new Promise((resolve) => setTimeout(resolve, matchingRule.delayMs));
           }
           const duration = Math.round(performance.now() - startTime);
+          const resolvedRequestBody = await requestBodyPromise;
           const mockBody = buildMockBody(
             matchingRule,
             effectiveMockStatus,
@@ -293,7 +424,7 @@ export default defineContentScript({
             status: effectiveMockStatus,
             statusText: `Chaos Mock ${effectiveMockStatus}`,
             requestHeaders,
-            requestBody,
+            requestBody: resolvedRequestBody,
             responseHeaders: { 'content-type': 'application/json', 'x-chaos-mock': 'true' },
             responseBody: mockBody,
             size: mockBody ? new Blob([mockBody]).size : 0,
@@ -335,6 +466,8 @@ export default defineContentScript({
           responseBody = '[Unreadable Response Body]';
         }
 
+        const resolvedRequestBody = await requestBodyPromise;
+
         emitTraceEvent({
           id: requestId,
           url,
@@ -346,7 +479,7 @@ export default defineContentScript({
           status: response.status,
           statusText: response.statusText,
           requestHeaders,
-          requestBody,
+          requestBody: resolvedRequestBody,
           responseHeaders,
           responseBody,
           size,
@@ -361,6 +494,7 @@ export default defineContentScript({
           await new Promise((resolve) => setTimeout(resolve, throttleDelayMs));
         }
         const duration = Math.round(performance.now() - startTime);
+        const resolvedRequestBody = await requestBodyPromise;
         emitTraceEvent({
           id: requestId,
           url,
@@ -372,7 +506,7 @@ export default defineContentScript({
           status: 0,
           statusText: 'Network Error',
           requestHeaders,
-          requestBody,
+          requestBody: resolvedRequestBody,
           error: err?.message || String(err),
           isSlow: duration > 500,
           wasThrottled,
