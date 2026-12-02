@@ -55,6 +55,10 @@ export default defineContentScript({
     window.postMessage({ source: 'DEV_MOCK_INJECTED', type: 'READY' }, '*');
 
     const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+    const MOCK_RESPONSE_HEADERS: Record<string, string> = {
+      'content-type': 'application/json',
+      'x-chaos-mock': 'true',
+    };
 
     function clampMockStatus(status: number): number {
       const normalized = Math.trunc(status);
@@ -69,6 +73,18 @@ export default defineContentScript({
         rule: rule.name,
         status,
       });
+    }
+
+    function createMockPayload(rule: LatencyRule, rawStatus: number, flakyMessage?: string) {
+      const status = clampMockStatus(rawStatus);
+      const body = buildMockBody(rule, status, flakyMessage);
+      return {
+        status,
+        statusText: `Chaos Mock ${status}`,
+        body,
+        size: body ? new Blob([body]).size : 0,
+        headers: { ...MOCK_RESPONSE_HEADERS },
+      };
     }
 
     function doesUrlMatchRule(url: string, rule: LatencyRule): boolean {
@@ -433,25 +449,30 @@ export default defineContentScript({
       const wasThrottled = Boolean(matchingRule);
       const throttleDelayMs = matchingRule ? (matchingRule.delayMs || 0) : 0;
 
+      const emitFetchTrace = (
+        patch: Partial<CapturedRequest>,
+        eventType: 'API_TRACE' | 'API_TRACE_START' = 'API_TRACE'
+      ) => {
+        emitTraceEvent(
+          {
+            id: requestId,
+            url,
+            method,
+            type: 'fetch',
+            startTime: startTimestamp,
+            requestHeaders,
+            wasThrottled,
+            throttleDelayMs,
+            ...patch,
+          },
+          eventType
+        );
+      };
+
       // Immediately surface a "Waiting..." row before waiting on latency or network
-      emitTraceEvent(
-        {
-          id: requestId,
-          url,
-          method,
-          type: 'fetch',
-          startTime: startTimestamp,
-          requestHeaders,
-          requestBody,
-          wasThrottled,
-          throttleDelayMs,
-          isPending: true,
-        },
-        'API_TRACE_START'
-      );
+      emitFetchTrace({ requestBody, isPending: true }, 'API_TRACE_START');
 
       if (matchingRule) {
-
         // Offline Simulation
         if (matchingRule.simulateOffline) {
           if (matchingRule.delayMs > 0) {
@@ -459,22 +480,14 @@ export default defineContentScript({
           }
           const duration = Math.round(performance.now() - startTime);
           const resolvedRequestBody = await requestBodyPromise;
-          emitTraceEvent({
-            id: requestId,
-            url,
-            method,
-            type: 'fetch',
-            startTime: startTimestamp,
+          emitFetchTrace({
             endTime: Date.now(),
             duration,
             status: 0,
             statusText: 'Offline Drop',
-            requestHeaders,
             requestBody: resolvedRequestBody,
             error: 'TypeError: Failed to fetch (simulated offline mode)',
             isSlow: duration > 500,
-            wasThrottled,
-            throttleDelayMs,
           });
           throw new TypeError('Failed to fetch (simulated offline mode)');
         }
@@ -487,45 +500,33 @@ export default defineContentScript({
         const rawMockStatus = shouldFailFlaky ? (matchingRule.mockStatus || 500) : matchingRule.mockStatus;
 
         if (rawMockStatus && rawMockStatus > 0) {
-          const effectiveMockStatus = clampMockStatus(rawMockStatus);
           if (matchingRule.delayMs > 0) {
             await new Promise((resolve) => setTimeout(resolve, matchingRule.delayMs));
           }
           const duration = Math.round(performance.now() - startTime);
           const resolvedRequestBody = await requestBodyPromise;
-          const mockBody = buildMockBody(
+          const mock = createMockPayload(
             matchingRule,
-            effectiveMockStatus,
+            rawMockStatus,
             shouldFailFlaky ? `Flaky network chaos failure (${matchingRule.failureRate}% rate)` : undefined
           );
 
-          const mockResponse = new Response(mockBody, {
-            status: effectiveMockStatus,
-            statusText: `Chaos Mock ${effectiveMockStatus}`,
-            headers: {
-              'content-type': 'application/json',
-              'x-chaos-mock': 'true',
-            },
+          const mockResponse = new Response(mock.body, {
+            status: mock.status,
+            statusText: mock.statusText,
+            headers: mock.headers,
           });
 
-          emitTraceEvent({
-            id: requestId,
-            url,
-            method,
-            type: 'fetch',
-            startTime: startTimestamp,
+          emitFetchTrace({
             endTime: Date.now(),
             duration,
-            status: effectiveMockStatus,
-            statusText: `Chaos Mock ${effectiveMockStatus}`,
-            requestHeaders,
+            status: mock.status,
+            statusText: mock.statusText,
             requestBody: resolvedRequestBody,
-            responseHeaders: { 'content-type': 'application/json', 'x-chaos-mock': 'true' },
-            responseBody: mockBody,
-            size: mockBody ? new Blob([mockBody]).size : 0,
+            responseHeaders: mock.headers,
+            responseBody: mock.body,
+            size: mock.size,
             isSlow: duration > 500,
-            wasThrottled,
-            throttleDelayMs,
           });
 
           return mockResponse;
@@ -558,24 +559,16 @@ export default defineContentScript({
           responseBody: string | null,
           size: number
         ) => {
-          emitTraceEvent({
-            id: requestId,
-            url,
-            method,
-            type: 'fetch',
-            startTime: startTimestamp,
+          emitFetchTrace({
             endTime: Date.now(),
             duration,
             status: response.status,
             statusText: response.statusText,
-            requestHeaders,
             requestBody: resolvedRequestBody,
             responseHeaders,
             responseBody,
             size,
             isSlow: duration > 500,
-            wasThrottled,
-            throttleDelayMs,
           });
         };
 
@@ -647,22 +640,14 @@ export default defineContentScript({
         }
         const duration = Math.round(performance.now() - startTime);
         const resolvedRequestBody = await requestBodyPromise;
-        emitTraceEvent({
-          id: requestId,
-          url,
-          method,
-          type: 'fetch',
-          startTime: startTimestamp,
+        emitFetchTrace({
           endTime: Date.now(),
           duration,
           status: 0,
           statusText: 'Network Error',
-          requestHeaders,
           requestBody: resolvedRequestBody,
           error: err?.message || String(err),
           isSlow: duration > 500,
-          wasThrottled,
-          throttleDelayMs,
         });
         throw err;
       }
@@ -693,10 +678,7 @@ export default defineContentScript({
       let virtualResponseText = '';
       let virtualResponseXML: any = null;
       let virtualResponseURL = '';
-      const virtualHeaders: Record<string, string> = {
-        'content-type': 'application/json',
-        'x-chaos-mock': 'true',
-      };
+      const virtualHeaders: Record<string, string> = { ...MOCK_RESPONSE_HEADERS };
 
       const useVirtualState = () => isThrottling || isMocked || isVirtualTerminal;
 
@@ -877,6 +859,19 @@ export default defineContentScript({
         });
       }
 
+      function applyVirtualTerminalState() {
+        isThrottling = false;
+        isMocked = false;
+        isVirtualTerminal = true;
+        virtualReadyState = 4;
+        virtualStatus = 0;
+        virtualStatusText = '';
+        virtualResponse = realXhr.responseType === '' || realXhr.responseType === 'text' ? '' : null;
+        virtualResponseText = '';
+        virtualResponseXML = null;
+        virtualResponseURL = '';
+      }
+
       function finalizeVirtualTerminal(
         kind: 'timeout' | 'abort' | 'error',
         errorMessage: string,
@@ -885,17 +880,7 @@ export default defineContentScript({
         if (hasFinalized) return;
         hasFinalized = true;
         clearAllXhrTimers();
-        isThrottling = false;
-        isMocked = false;
-        isVirtualTerminal = true;
-
-        virtualReadyState = 4;
-        virtualStatus = 0;
-        virtualStatusText = '';
-        virtualResponse = realXhr.responseType === '' || realXhr.responseType === 'text' ? '' : null;
-        virtualResponseText = '';
-        virtualResponseXML = null;
-        virtualResponseURL = '';
+        applyVirtualTerminalState();
 
         if (abortRealXhr && realXhr.readyState !== 0 && realXhr.readyState !== 4) {
           try {
@@ -1039,15 +1024,7 @@ export default defineContentScript({
         }, delayMs);
 
         function finalizeVirtualTerminalFromDelayedOutcome() {
-          isThrottling = false;
-          isVirtualTerminal = true;
-          virtualReadyState = 4;
-          virtualStatus = 0;
-          virtualStatusText = '';
-          virtualResponse = realXhr.responseType === '' || realXhr.responseType === 'text' ? '' : null;
-          virtualResponseText = '';
-          virtualResponseXML = null;
-          virtualResponseURL = '';
+          applyVirtualTerminalState();
           emitXhrTrace();
           dispatchToUser(new Event('readystatechange'));
           dispatchToUser(new ProgressEvent(capturedOutcome));
@@ -1217,7 +1194,6 @@ export default defineContentScript({
               : undefined;
 
           if (rawMockStatus && matchingRule) {
-            const effectiveMockStatus = clampMockStatus(rawMockStatus);
             const activeRule = matchingRule;
             isMocked = true;
             virtualReadyState = realXhr.readyState || 1;
@@ -1230,19 +1206,19 @@ export default defineContentScript({
                 clearAllXhrTimers();
                 hasFinalized = true;
 
-                const mockBody = buildMockBody(activeRule, effectiveMockStatus);
-                const parsedBody = mockBody === null
+                const mock = createMockPayload(activeRule, rawMockStatus);
+                const parsedBody = mock.body === null
                   ? null
-                  : (() => { try { return JSON.parse(mockBody); } catch { return mockBody; } })();
+                  : (() => { try { return JSON.parse(mock.body); } catch { return mock.body; } })();
 
                 // Synthesise virtual state without hitting the network
                 virtualReadyState = 4;
-                virtualStatus = effectiveMockStatus;
-                virtualStatusText = `Chaos Mock ${effectiveMockStatus}`;
-                virtualResponse = mockBody === null
+                virtualStatus = mock.status;
+                virtualStatusText = mock.statusText;
+                virtualResponse = mock.body === null
                   ? (realXhr.responseType === 'json' ? null : '')
-                  : (realXhr.responseType === 'json' ? parsedBody : mockBody);
-                virtualResponseText = mockBody ?? '';
+                  : (realXhr.responseType === 'json' ? parsedBody : mock.body);
+                virtualResponseText = mock.body ?? '';
                 virtualResponseURL = typeof trace?.url === 'string' ? trace.url : '';
 
                 emitTraceEvent({
@@ -1253,13 +1229,13 @@ export default defineContentScript({
                   startTime: trace?.startTimestamp ?? Date.now(),
                   endTime: Date.now(),
                   duration: Math.round(performance.now() - (trace?.startTime ?? 0)),
-                  status: effectiveMockStatus,
-                  statusText: `Chaos Mock ${effectiveMockStatus}`,
+                  status: mock.status,
+                  statusText: mock.statusText,
                   requestHeaders: trace?.requestHeaders ?? {},
                   requestBody: trace?.requestBody ?? null,
-                  responseHeaders: { ...virtualHeaders },
-                  responseBody: mockBody,
-                  size: mockBody ? new Blob([mockBody]).size : 0,
+                  responseHeaders: mock.headers,
+                  responseBody: mock.body,
+                  size: mock.size,
                   isSlow: (activeRule.delayMs ?? 0) > 500,
                   wasThrottled: true,
                   throttleDelayMs: delayMs,

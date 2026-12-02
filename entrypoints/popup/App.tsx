@@ -13,6 +13,7 @@ import {
   PanelRight,
 } from 'lucide-react';
 import { DockSide } from '../../utils/types';
+import { STORAGE_KEYS } from '../../utils/extension';
 
 export default function App() {
   const [stats, setStats] = useState({
@@ -41,15 +42,17 @@ export default function App() {
 
   useEffect(() => {
     fetchTabStats();
-    chrome.storage.local.get(['chaos_panel_dock', 'chaos_latency_rules'], (res) => {
+    chrome.storage.local.get([STORAGE_KEYS.PANEL_DOCK, STORAGE_KEYS.LATENCY_RULES], (res) => {
+      const storedDock = res?.[STORAGE_KEYS.PANEL_DOCK];
+      const storedRules = res?.[STORAGE_KEYS.LATENCY_RULES];
       setStats((prev) => ({
         ...prev,
         dockSide:
-          res?.chaos_panel_dock === 'left' || res?.chaos_panel_dock === 'right'
-            ? res.chaos_panel_dock
+          storedDock === 'left' || storedDock === 'right'
+            ? storedDock
             : prev.dockSide,
-        activeRulesCount: Array.isArray(res?.chaos_latency_rules)
-          ? res.chaos_latency_rules.filter((r: any) => r?.enabled).length
+        activeRulesCount: Array.isArray(storedRules)
+          ? storedRules.filter((r: any) => r?.enabled).length
           : prev.activeRulesCount,
       }));
     });
@@ -61,12 +64,12 @@ export default function App() {
       if (areaName !== 'local') return;
       setStats((prev) => {
         const next = { ...prev };
-        const dock = changes.chaos_panel_dock?.newValue;
+        const dock = changes[STORAGE_KEYS.PANEL_DOCK]?.newValue;
         if (dock === 'left' || dock === 'right') {
           next.dockSide = dock;
         }
-        if (changes.chaos_latency_rules) {
-          const rules = changes.chaos_latency_rules.newValue;
+        if (changes[STORAGE_KEYS.LATENCY_RULES]) {
+          const rules = changes[STORAGE_KEYS.LATENCY_RULES].newValue;
           next.activeRulesCount = Array.isArray(rules)
             ? rules.filter((r: any) => r?.enabled).length
             : 0;
@@ -102,7 +105,7 @@ export default function App() {
 
   const handleToggleDockSide = () => {
     const nextDock: DockSide = stats.dockSide === 'right' ? 'left' : 'right';
-    chrome.storage.local.set({ chaos_panel_dock: nextDock });
+    chrome.storage.local.set({ [STORAGE_KEYS.PANEL_DOCK]: nextDock });
     setStats((prev) => ({ ...prev, dockSide: nextDock }));
     setStatusMessage(`Drawer docked to ${nextDock} side`);
     setTimeout(() => setStatusMessage(null), 2500);

@@ -104,34 +104,6 @@ export const RequestDetailDrawer: React.FC<RequestDetailDrawerProps> = ({
 
   return (
     <div className="dm-drawer-root flex flex-col h-full bg-app-surface border-l border-app-border text-app-text shadow-2xl animate-in slide-in-from-right duration-150">
-      {/* Scoped Scrollbar Styling to prevent browser default arrows and enforce pill style */}
-      <style>{`
-        .dm-drawer-tabs-list::-webkit-scrollbar {
-          height: 5px !important;
-        }
-        .dm-drawer-tabs-list::-webkit-scrollbar-button {
-          display: none !important;
-          width: 0 !important;
-          height: 0 !important;
-        }
-        .dm-drawer-tabs-list::-webkit-scrollbar-track {
-          background: #282725 !important;
-          border-radius: 9999px !important;
-          margin: 0 4px !important;
-        }
-        .dm-drawer-tabs-list::-webkit-scrollbar-thumb {
-          background: #787570 !important;
-          border-radius: 9999px !important;
-          border: none !important;
-        }
-        .dm-drawer-tabs-list::-webkit-scrollbar-thumb:hover {
-          background: #d97706 !important;
-        }
-        .dm-drawer-tabs-list::-webkit-scrollbar-corner {
-          background: transparent !important;
-        }
-      `}</style>
-
       {/* Top Header */}
       <div className="dm-drawer-header p-4 border-b border-app-border bg-app-bg flex items-start justify-between gap-3">
         <div className="dm-drawer-header-meta flex-1 min-w-0">

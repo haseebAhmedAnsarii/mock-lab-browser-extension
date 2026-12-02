@@ -25,6 +25,7 @@ import {
 import { ChaosPaletteTab } from './ChaosPaletteTab';
 import { LatencyThrottleTab } from './LatencyThrottleTab';
 import { ApiTraceTab } from './ApiTraceTab';
+import { isExtensionValid } from '../utils/extension';
 
 const RULE_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 
@@ -93,14 +94,6 @@ interface SlideOutPanelProps {
   onToggleOpen: () => void;
   dockSide: DockSide;
   onToggleDockSide: () => void;
-}
-
-function isExtensionValid(): boolean {
-  try {
-    return Boolean(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
-  } catch {
-    return false;
-  }
 }
 
 export const SlideOutPanel: React.FC<SlideOutPanelProps> = ({

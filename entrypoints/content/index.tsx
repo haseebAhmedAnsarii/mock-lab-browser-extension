@@ -4,6 +4,12 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import ReactDOM from 'react-dom/client';
 import { SlideOutPanel } from '../../components/SlideOutPanel';
 import { CapturedRequest, DockSide, LatencyRule } from '../../utils/types';
+import {
+  STORAGE_KEYS,
+  isExtensionValid,
+  safeSendMessage,
+  safeStorageSet,
+} from '../../utils/extension';
 import { domChaos } from '../../utils/dom-chaos';
 import './style.css';
 
@@ -39,39 +45,6 @@ function deduplicateRules(rawRules: LatencyRule[]): LatencyRule[] {
     seen.add(compositeKey);
     return true;
   });
-}
-
-/**
- * Checks whether the extension context is still alive.
- * In Chrome, reloading the extension in chrome://extensions invalidates existing tabs
- * until the page is refreshed.
- */
-function isExtensionValid(): boolean {
-  try {
-    return Boolean(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
-  } catch {
-    return false;
-  }
-}
-
-function safeSendMessage(message: any): Promise<any> {
-  if (!isExtensionValid()) {
-    return Promise.resolve();
-  }
-  try {
-    return chrome.runtime.sendMessage(message).catch(() => {});
-  } catch {
-    return Promise.resolve();
-  }
-}
-
-function safeStorageSet(items: Record<string, any>): void {
-  if (!isExtensionValid()) return;
-  try {
-    chrome.storage.local.set(items);
-  } catch {
-    // Context invalidated, ignore safely
-  }
 }
 
 export default defineContentScript({
@@ -164,33 +137,39 @@ const ContentApp: React.FC = () => {
   useEffect(() => {
     if (!isExtensionValid()) return;
     try {
-      chrome.storage.local.get(['chaos_latency_rules', 'chaos_panel_open', 'chaos_panel_dock'], (res) => {
-        if (!isExtensionValid()) return;
-        if (res?.chaos_latency_rules && Array.isArray(res.chaos_latency_rules)) {
-          const uniqueRules = deduplicateRules(res.chaos_latency_rules);
-          rulesRef.current = uniqueRules;
-          lastSyncedRulesJsonRef.current = JSON.stringify(uniqueRules);
-          setRules(uniqueRules);
-          // Persist cleaned-up rules if duplicates existed previously
-          if (uniqueRules.length !== res.chaos_latency_rules.length) {
-            safeStorageSet({ chaos_latency_rules: uniqueRules });
+      chrome.storage.local.get(
+        [STORAGE_KEYS.LATENCY_RULES, STORAGE_KEYS.PANEL_OPEN, STORAGE_KEYS.PANEL_DOCK],
+        (res) => {
+          if (!isExtensionValid()) return;
+          const storedRules = res?.[STORAGE_KEYS.LATENCY_RULES];
+          if (storedRules && Array.isArray(storedRules)) {
+            const uniqueRules = deduplicateRules(storedRules);
+            rulesRef.current = uniqueRules;
+            lastSyncedRulesJsonRef.current = JSON.stringify(uniqueRules);
+            setRules(uniqueRules);
+            // Persist cleaned-up rules if duplicates existed previously
+            if (uniqueRules.length !== storedRules.length) {
+              safeStorageSet({ [STORAGE_KEYS.LATENCY_RULES]: uniqueRules });
+            }
+            broadcastConfig(uniqueRules, isRecordingRef.current);
+          } else {
+            // Broadcast defaults if no storage exists
+            rulesRef.current = DEFAULT_RULES;
+            lastSyncedRulesJsonRef.current = JSON.stringify(DEFAULT_RULES);
+            broadcastConfig(DEFAULT_RULES, isRecordingRef.current);
           }
-          broadcastConfig(uniqueRules, isRecordingRef.current);
-        } else {
-          // Broadcast defaults if no storage exists
-          rulesRef.current = DEFAULT_RULES;
-          lastSyncedRulesJsonRef.current = JSON.stringify(DEFAULT_RULES);
-          broadcastConfig(DEFAULT_RULES, isRecordingRef.current);
+          const storedOpen = res?.[STORAGE_KEYS.PANEL_OPEN];
+          if (typeof storedOpen === 'boolean') {
+            isOpenRef.current = storedOpen;
+            setIsOpen(storedOpen);
+          }
+          const storedDock = res?.[STORAGE_KEYS.PANEL_DOCK];
+          if (storedDock === 'left' || storedDock === 'right') {
+            dockSideRef.current = storedDock;
+            setDockSide(storedDock);
+          }
         }
-        if (typeof res?.chaos_panel_open === 'boolean') {
-          isOpenRef.current = res.chaos_panel_open;
-          setIsOpen(res.chaos_panel_open);
-        }
-        if (res?.chaos_panel_dock === 'left' || res?.chaos_panel_dock === 'right') {
-          dockSideRef.current = res.chaos_panel_dock;
-          setDockSide(res.chaos_panel_dock);
-        }
-      });
+      );
     } catch {
       // Ignore context invalidation
     }
@@ -201,16 +180,16 @@ const ContentApp: React.FC = () => {
     ) => {
       if (areaName !== 'local') return;
 
-      if (changes.chaos_panel_dock) {
-        const nextDock = changes.chaos_panel_dock.newValue;
+      if (changes[STORAGE_KEYS.PANEL_DOCK]) {
+        const nextDock = changes[STORAGE_KEYS.PANEL_DOCK].newValue;
         if (nextDock === 'left' || nextDock === 'right') {
           dockSideRef.current = nextDock;
           setDockSide(nextDock);
         }
       }
 
-      if (changes.chaos_latency_rules) {
-        const rawNext = changes.chaos_latency_rules.newValue;
+      if (changes[STORAGE_KEYS.LATENCY_RULES]) {
+        const rawNext = changes[STORAGE_KEYS.LATENCY_RULES].newValue;
         const syncedRules = Array.isArray(rawNext)
           ? deduplicateRules(rawNext)
           : DEFAULT_RULES;
@@ -245,7 +224,7 @@ const ContentApp: React.FC = () => {
     rulesRef.current = uniqueRules;
     lastSyncedRulesJsonRef.current = JSON.stringify(uniqueRules);
     setRules(uniqueRules);
-    safeStorageSet({ chaos_latency_rules: uniqueRules });
+    safeStorageSet({ [STORAGE_KEYS.LATENCY_RULES]: uniqueRules });
     broadcastConfig(uniqueRules, isRecordingRef.current);
   };
 
@@ -264,13 +243,13 @@ const ContentApp: React.FC = () => {
   const handleToggleOpen = () => {
     const next = !isOpen;
     setIsOpen(next);
-    safeStorageSet({ chaos_panel_open: next });
+    safeStorageSet({ [STORAGE_KEYS.PANEL_OPEN]: next });
   };
 
   const handleToggleDockSide = () => {
     const next: DockSide = dockSide === 'right' ? 'left' : 'right';
     setDockSide(next);
-    safeStorageSet({ chaos_panel_dock: next });
+    safeStorageSet({ [STORAGE_KEYS.PANEL_DOCK]: next });
   };
 
   const handleCapturedRequest = useCallback((requestData: CapturedRequest, isStart: boolean = false) => {
@@ -340,7 +319,7 @@ const ContentApp: React.FC = () => {
         const next = !isOpenRef.current;
         isOpenRef.current = next;
         setIsOpen(next);
-        safeStorageSet({ chaos_panel_open: next });
+        safeStorageSet({ [STORAGE_KEYS.PANEL_OPEN]: next });
         sendResponse({ success: true, isOpen: next });
         return true;
       }
@@ -348,7 +327,7 @@ const ContentApp: React.FC = () => {
       if (msg.type === 'OPEN_PANEL') {
         isOpenRef.current = true;
         setIsOpen(true);
-        safeStorageSet({ chaos_panel_open: true });
+        safeStorageSet({ [STORAGE_KEYS.PANEL_OPEN]: true });
         sendResponse({ success: true });
         return true;
       }

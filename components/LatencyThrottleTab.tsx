@@ -368,6 +368,229 @@ const MockBodyField: React.FC<MockBodyFieldProps> = ({
   );
 };
 
+const DELAY_PRESET_MS = [500, 1500, 3000, 5000] as const;
+
+function findDuplicateRule(
+  rules: LatencyRule[],
+  method: string | undefined,
+  urlPattern: string,
+  excludeId?: string
+): LatencyRule | undefined {
+  const targetMethod = normalizeRuleMethod(method);
+  const targetPattern = urlPattern.trim().toLowerCase();
+  return rules.find(
+    (r) =>
+      r.id !== excludeId &&
+      normalizeRuleMethod(r.method) === targetMethod &&
+      r.urlPattern.trim().toLowerCase() === targetPattern
+  );
+}
+
+interface RuleFormProps {
+  mode: 'add' | 'edit';
+  formRef?: React.Ref<HTMLFormElement>;
+  name: string;
+  method: RuleMethodFilter;
+  pattern: string;
+  patternError: string;
+  delay: number;
+  statusDraft: MockStatusDraft;
+  mockBody: string;
+  onNameChange: (val: string) => void;
+  onMethodChange: (val: RuleMethodFilter) => void;
+  onPatternChange: (val: string) => void;
+  onDelayChange: (val: number) => void;
+  onStatusDraftChange: (next: MockStatusDraft) => void;
+  onMockBodyChange: (val: string) => void;
+  onSubmit: () => void;
+  onCancel: () => void;
+}
+
+const RuleForm: React.FC<RuleFormProps> = ({
+  mode,
+  formRef,
+  name,
+  method,
+  pattern,
+  patternError,
+  delay,
+  statusDraft,
+  mockBody,
+  onNameChange,
+  onMethodChange,
+  onPatternChange,
+  onDelayChange,
+  onStatusDraftChange,
+  onMockBodyChange,
+  onSubmit,
+  onCancel,
+}) => {
+  const isAdd = mode === 'add';
+
+  return (
+    <form
+      ref={formRef}
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit();
+      }}
+      className={
+        isAdd
+          ? 'dm-latency-add-form p-4 bg-app-surface rounded-lg border border-app-border-focus space-y-3.5'
+          : 'dm-latency-edit-form p-3.5 space-y-3'
+      }
+    >
+      <div className="dm-latency-form-header flex items-center justify-between">
+        <h4
+          className={
+            isAdd
+              ? 'dm-latency-form-title text-xs font-bold text-app-text uppercase'
+              : 'dm-latency-form-title text-[11px] font-bold text-app-primary uppercase tracking-wider'
+          }
+        >
+          {isAdd ? 'Create Route Rule' : 'Editing Rule'}
+        </h4>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="dm-latency-form-cancel text-app-muted hover:text-app-text text-xs transition-colors"
+          aria-label={isAdd ? 'Cancel creating rule' : 'Cancel editing rule'}
+        >
+          {isAdd ? 'Cancel' : <X className="w-3.5 h-3.5" />}
+        </button>
+      </div>
+
+      <div className="dm-latency-form-row-1 grid grid-cols-1 sm:grid-cols-12 gap-3">
+        <div className="dm-latency-name-field sm:col-span-4">
+          <label className="dm-latency-name-label text-[11px] font-semibold text-app-muted block mb-1">
+            Rule Name
+          </label>
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => onNameChange(e.target.value)}
+            placeholder="e.g. Slow Profile Service"
+            className="dm-latency-name-input w-full px-3 py-1.5 text-xs bg-app-bg border border-app-border rounded text-app-text focus:outline-none focus:border-app-border-focus"
+          />
+        </div>
+
+        <div className="dm-latency-method-field sm:col-span-3">
+          <label className="dm-latency-method-label text-[11px] font-semibold text-app-muted block mb-1">
+            HTTP Method
+          </label>
+          <select
+            value={method}
+            onChange={(e) => onMethodChange(e.target.value as RuleMethodFilter)}
+            className="dm-latency-method-select w-full px-2.5 py-1.5 text-xs font-mono bg-app-bg border border-app-border rounded text-app-text focus:outline-none focus:border-app-border-focus"
+          >
+            {HTTP_METHOD_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="dm-latency-pattern-field sm:col-span-5">
+          <label className="dm-latency-pattern-label text-[11px] font-semibold text-app-muted block mb-1">
+            URL Pattern / Substring / Glob
+          </label>
+          <input
+            type="text"
+            value={pattern}
+            onChange={(e) => onPatternChange(e.target.value)}
+            placeholder="e.g. */users* or /api/v1/data"
+            className={`dm-latency-pattern-input w-full px-3 py-1.5 text-xs bg-app-bg border rounded text-app-text font-mono focus:outline-none ${
+              patternError
+                ? 'border-app-danger focus:border-app-danger'
+                : 'border-app-border focus:border-app-border-focus'
+            }`}
+          />
+          {patternError && (
+            <p className="dm-latency-pattern-error text-[11px] text-app-danger font-medium mt-1">
+              ⚠️ {patternError}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <div className="dm-latency-form-row-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="dm-latency-delay-field">
+          <div className="dm-latency-delay-header flex items-center justify-between mb-1">
+            <label className="dm-latency-delay-label text-[11px] font-semibold text-app-muted">
+              Synthetic Latency: {delay} ms
+            </label>
+            <div className="dm-latency-delay-presets flex gap-1">
+              {DELAY_PRESET_MS.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => onDelayChange(d)}
+                  className="dm-latency-delay-preset-btn px-1.5 py-0.5 text-[10px] rounded bg-app-bg hover:bg-app-elevated text-app-text font-mono border border-app-border"
+                >
+                  {d >= 1000 ? `${d / 1000}s` : `${d}ms`}
+                </button>
+              ))}
+            </div>
+          </div>
+          <input
+            type="range"
+            min="0"
+            max="10000"
+            step="100"
+            value={delay}
+            onChange={(e) => onDelayChange(Number(e.target.value))}
+            className="dm-latency-delay-slider w-full accent-app-primary"
+          />
+        </div>
+
+        <div className="dm-latency-mock-status-field">
+          <MockStatusSelector
+            label={isAdd ? 'Synthetic Mock Status (Optional)' : 'Mock Status'}
+            draft={statusDraft}
+            onChange={onStatusDraftChange}
+            selectClassName="dm-latency-mock-status-select"
+          />
+        </div>
+      </div>
+
+      <MockBodyField
+        status={statusDraft.status}
+        value={mockBody}
+        onChange={onMockBodyChange}
+        label={isAdd ? 'Custom Mock Response Body' : 'Custom Mock Body'}
+      />
+
+      {isAdd ? (
+        <button
+          type="submit"
+          className="dm-latency-save-btn w-full py-2 bg-app-primary hover:bg-app-primary-hover font-semibold text-xs text-white rounded transition-colors"
+        >
+          Save &amp; Activate Latency Rule
+        </button>
+      ) : (
+        <div className="flex items-center gap-2 pt-0.5">
+          <button
+            type="submit"
+            className="dm-latency-edit-save-btn flex items-center gap-1.5 px-3 py-1.5 bg-app-primary hover:bg-app-primary-hover text-white text-xs font-semibold rounded transition-colors"
+          >
+            <Check className="w-3.5 h-3.5" />
+            Save Changes
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="px-3 py-1.5 text-xs text-app-muted hover:text-app-text rounded border border-app-border hover:bg-app-elevated transition-colors"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+    </form>
+  );
+};
+
 export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
   rules,
   onUpdateRules,
@@ -397,19 +620,23 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
   const [editPatternError, setEditPatternError] = useState('');
 
   const addFormRef = useRef<HTMLFormElement | null>(null);
-  const editRowRef = useRef<HTMLDivElement | null>(null);
+  const editFormRef = useRef<HTMLFormElement | null>(null);
   const lastPrefillIdRef = useRef<number | null>(null);
   const rulesRef = useRef(rules);
   rulesRef.current = rules;
 
+  const cancelEdit = () => {
+    setEditingRuleId(null);
+    setEditMethod('ALL');
+    setEditStatusDraft({ ...DEFAULT_MOCK_STATUS_DRAFT });
+    setEditMockBody('');
+    setEditPatternError('');
+  };
+
   // Reset active edit/delete target if another tab deletes that rule via cross-tab sync
   useEffect(() => {
     if (editingRuleId && !rules.some((r) => r.id === editingRuleId)) {
-      setEditingRuleId(null);
-      setEditMethod('ALL');
-      setEditStatusDraft({ ...DEFAULT_MOCK_STATUS_DRAFT });
-      setEditMockBody('');
-      setEditPatternError('');
+      cancelEdit();
     }
     if (deletingRuleId && !rules.some((r) => r.id === deletingRuleId)) {
       setDeletingRuleId(null);
@@ -422,13 +649,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
 
     const { prefill } = rulePrefill;
     const targetMethod = normalizeRuleMethod(prefill.method);
-    const targetPattern = prefill.urlPattern.trim().toLowerCase();
-
-    const existing = rulesRef.current.find(
-      (r) =>
-        normalizeRuleMethod(r.method) === targetMethod &&
-        r.urlPattern.trim().toLowerCase() === targetPattern
-    );
+    const existing = findDuplicateRule(rulesRef.current, targetMethod, prefill.urlPattern);
 
     setDeletingRuleId(null);
 
@@ -444,7 +665,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
       setEditPatternError('');
       onNotify?.(`Opened existing ${targetMethod} rule with captured response`);
       requestAnimationFrame(() => {
-        editRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        editFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       });
     } else {
       setEditingRuleId(null);
@@ -477,14 +698,6 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
     setDeletingRuleId(null);
   };
 
-  const cancelEdit = () => {
-    setEditingRuleId(null);
-    setEditMethod('ALL');
-    setEditStatusDraft({ ...DEFAULT_MOCK_STATUS_DRAFT });
-    setEditMockBody('');
-    setEditPatternError('');
-  };
-
   const handleSaveEdit = (id: string) => {
     const trimmedPattern = editPattern.trim();
     if (!trimmedPattern) {
@@ -493,12 +706,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
     }
 
     const targetMethod = normalizeRuleMethod(editMethod);
-    const duplicate = rules.find(
-      (r) =>
-        r.id !== id &&
-        normalizeRuleMethod(r.method) === targetMethod &&
-        r.urlPattern.trim().toLowerCase() === trimmedPattern.toLowerCase()
-    );
+    const duplicate = findDuplicateRule(rules, targetMethod, trimmedPattern, id);
     if (duplicate) {
       setEditPatternError(`${targetMethod} pattern already used by "${duplicate.name}".`);
       return;
@@ -528,10 +736,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
     );
     onUpdateRules(next);
     onNotify?.(`Rule updated: ${editName.trim() || trimmedPattern}`);
-    setEditingRuleId(null);
-    setEditMethod('ALL');
-    setEditStatusDraft({ ...DEFAULT_MOCK_STATUS_DRAFT });
-    setEditPatternError('');
+    cancelEdit();
   };
 
   const handleToggleRule = (id: string) => {
@@ -547,18 +752,15 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
     onNotify?.('Latency rule removed');
   };
 
-  const handleAddRule = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleAddRule = () => {
     const trimmedPattern = newPattern.trim();
-    if (!trimmedPattern) return;
+    if (!trimmedPattern) {
+      setPatternError('URL pattern is required.');
+      return;
+    }
 
     const targetMethod = normalizeRuleMethod(newMethod);
-    // Ensure method + URL pattern pairs are unique
-    const existing = rules.find(
-      (r) =>
-        normalizeRuleMethod(r.method) === targetMethod &&
-        r.urlPattern.trim().toLowerCase() === trimmedPattern.toLowerCase()
-    );
+    const existing = findDuplicateRule(rules, targetMethod, trimmedPattern);
     if (existing) {
       setPatternError(`A ${targetMethod} rule for "${trimmedPattern}" already exists ("${existing.name}").`);
       onNotify?.(`Duplicate rule: a ${targetMethod} rule for "${trimmedPattern}" is already configured.`);
@@ -585,8 +787,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
       mockBody: resolvedBody,
     };
 
-    const next = [...rules, newRule];
-    onUpdateRules(next);
+    onUpdateRules([...rules, newRule]);
     onNotify?.(`Created route throttle rule: ${newRule.name} (+${newRule.delayMs}ms)`);
 
     setNewRuleName('');
@@ -600,25 +801,22 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
   };
 
   const handleQuickPreset = (preset: { name: string; pattern: string; delay: number; status?: number; method?: RuleMethodFilter }) => {
-    const trimmedPresetPattern = preset.pattern.trim().toLowerCase();
     const presetMethod = normalizeRuleMethod(preset.method);
-    const existingIndex = rules.findIndex(
-      (r) =>
-        normalizeRuleMethod(r.method) === presetMethod &&
-        r.urlPattern.trim().toLowerCase() === trimmedPresetPattern
-    );
+    const existing = findDuplicateRule(rules, presetMethod, preset.pattern);
 
-    if (existingIndex !== -1) {
-      // Update and activate existing rule to prevent duplicate method+pattern entries
-      const next = [...rules];
-      next[existingIndex] = {
-        ...next[existingIndex],
-        name: preset.name,
-        method: presetMethod,
-        delayMs: preset.delay,
-        mockStatus: preset.status,
-        enabled: true,
-      };
+    if (existing) {
+      const next = rules.map((r) =>
+        r.id === existing.id
+          ? {
+              ...r,
+              name: preset.name,
+              method: presetMethod,
+              delayMs: preset.delay,
+              mockStatus: preset.status,
+              enabled: true,
+            }
+          : r
+      );
       onUpdateRules(next);
       onNotify?.(`Rule for "${preset.pattern}" already exists`);
     } else {
@@ -631,8 +829,7 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
         enabled: true,
         mockStatus: preset.status,
       };
-      const next = [...rules, newRule];
-      onUpdateRules(next);
+      onUpdateRules([...rules, newRule]);
       onNotify?.(`Added route rule: ${preset.name}`);
     }
   };
@@ -738,137 +935,31 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
 
       {/* Add New Rule Form */}
       {showAddForm && (
-        <form
-          ref={addFormRef}
+        <RuleForm
+          mode="add"
+          formRef={addFormRef}
+          name={newRuleName}
+          method={newMethod}
+          pattern={newPattern}
+          patternError={patternError}
+          delay={newDelay}
+          statusDraft={newStatusDraft}
+          mockBody={newMockBody}
+          onNameChange={setNewRuleName}
+          onMethodChange={(val) => {
+            setNewMethod(val);
+            if (patternError) setPatternError('');
+          }}
+          onPatternChange={(val) => {
+            setNewPattern(val);
+            if (patternError) setPatternError('');
+          }}
+          onDelayChange={setNewDelay}
+          onStatusDraftChange={setNewStatusDraft}
+          onMockBodyChange={setNewMockBody}
           onSubmit={handleAddRule}
-          className="dm-latency-add-form p-4 bg-app-surface rounded-lg border border-app-border-focus space-y-3.5"
-        >
-          <div className="dm-latency-form-header flex items-center justify-between">
-            <h4 className="dm-latency-form-title text-xs font-bold text-app-text uppercase">Create Route Rule</h4>
-            <button
-              type="button"
-              onClick={() => setShowAddForm(false)}
-              className="dm-latency-form-cancel text-app-muted hover:text-app-text text-xs"
-            >
-              Cancel
-            </button>
-          </div>
-
-          <div className="dm-latency-form-row-1 grid grid-cols-1 sm:grid-cols-12 gap-3">
-            <div className="dm-latency-name-field sm:col-span-4">
-              <label className="dm-latency-name-label text-[11px] font-semibold text-app-muted block mb-1">
-                Rule Name
-              </label>
-              <input
-                type="text"
-                value={newRuleName}
-                onChange={(e) => setNewRuleName(e.target.value)}
-                placeholder="e.g. Slow Profile Service"
-                className="dm-latency-name-input w-full px-3 py-1.5 text-xs bg-app-bg border border-app-border rounded text-app-text focus:outline-none focus:border-app-border-focus"
-              />
-            </div>
-
-            <div className="dm-latency-method-field sm:col-span-3">
-              <label className="dm-latency-method-label text-[11px] font-semibold text-app-muted block mb-1">
-                HTTP Method
-              </label>
-              <select
-                value={newMethod}
-                onChange={(e) => {
-                  setNewMethod(e.target.value as RuleMethodFilter);
-                  if (patternError) setPatternError('');
-                }}
-                className="dm-latency-method-select w-full px-2.5 py-1.5 text-xs font-mono bg-app-bg border border-app-border rounded text-app-text focus:outline-none focus:border-app-border-focus"
-              >
-                {HTTP_METHOD_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="dm-latency-pattern-field sm:col-span-5">
-              <label className="dm-latency-pattern-label text-[11px] font-semibold text-app-muted block mb-1">
-                URL Pattern / Substring / Glob
-              </label>
-              <input
-                type="text"
-                required
-                value={newPattern}
-                onChange={(e) => {
-                  setNewPattern(e.target.value);
-                  if (patternError) setPatternError('');
-                }}
-                placeholder="e.g. */users* or /api/v1/data"
-                className={`dm-latency-pattern-input w-full px-3 py-1.5 text-xs bg-app-bg border rounded text-app-text font-mono focus:outline-none ${
-                  patternError
-                    ? 'border-app-danger focus:border-app-danger'
-                    : 'border-app-border focus:border-app-border-focus'
-                }`}
-              />
-              {patternError && (
-                <p className="dm-latency-pattern-error text-[11px] text-app-danger font-medium mt-1">
-                  ⚠️ {patternError}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="dm-latency-form-row-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="dm-latency-delay-field">
-              <div className="dm-latency-delay-header flex items-center justify-between mb-1">
-                <label className="dm-latency-delay-label text-[11px] font-semibold text-app-muted">
-                  Synthetic Latency: {newDelay} ms
-                </label>
-                <div className="dm-latency-delay-presets flex gap-1">
-                  {[500, 1500, 3000, 5000].map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setNewDelay(d)}
-                      className="dm-latency-delay-preset-btn px-1.5 py-0.5 text-[10px] rounded bg-app-bg hover:bg-app-elevated text-app-text font-mono border border-app-border"
-                    >
-                      {d >= 1000 ? `${d / 1000}s` : `${d}ms`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="10000"
-                step="100"
-                value={newDelay}
-                onChange={(e) => setNewDelay(Number(e.target.value))}
-                className="dm-latency-delay-slider w-full accent-app-primary"
-              />
-            </div>
-
-            <div className="dm-latency-mock-status-field">
-              <MockStatusSelector
-                label="Synthetic Mock Status (Optional)"
-                draft={newStatusDraft}
-                onChange={setNewStatusDraft}
-                selectClassName="dm-latency-mock-status-select"
-              />
-            </div>
-          </div>
-
-          {/* Mock Response Body — only shown when mock status is active */}
-          <MockBodyField
-            status={newStatusDraft.status}
-            value={newMockBody}
-            onChange={setNewMockBody}
-          />
-
-          <button
-            type="submit"
-            className="dm-latency-save-btn w-full py-2 bg-app-primary hover:bg-app-primary-hover font-semibold text-xs text-white rounded transition-colors"
-          >
-            Save &amp; Activate Latency Rule
-          </button>
-        </form>
+          onCancel={() => setShowAddForm(false)}
+        />
       )}
 
       {/* Rules List */}
@@ -1003,124 +1094,31 @@ export const LatencyThrottleTab: React.FC<LatencyThrottleTabProps> = ({
                 </div>
               ) : (
                 /* ── Edit mode ── */
-                <div ref={editRowRef} className="dm-latency-edit-form p-3.5 space-y-3">
-                  <div className="flex items-center justify-between mb-0.5">
-                    <span className="text-[11px] font-bold text-app-primary uppercase tracking-wider">Editing Rule</span>
-                    <button onClick={cancelEdit} className="text-app-muted hover:text-app-text transition-colors">
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Name + Method + Pattern */}
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                    <div className="sm:col-span-4">
-                      <label className="text-[11px] font-semibold text-app-muted block mb-1">Rule Name</label>
-                      <input
-                        type="text"
-                        value={editName}
-                        onChange={(e) => setEditName(e.target.value)}
-                        placeholder="e.g. Slow Profile Service"
-                        className="w-full px-3 py-1.5 text-xs bg-app-bg border border-app-border rounded text-app-text focus:outline-none focus:border-app-border-focus"
-                      />
-                    </div>
-                    <div className="sm:col-span-3">
-                      <label className="text-[11px] font-semibold text-app-muted block mb-1">HTTP Method</label>
-                      <select
-                        value={editMethod}
-                        onChange={(e) => {
-                          setEditMethod(e.target.value as RuleMethodFilter);
-                          if (editPatternError) setEditPatternError('');
-                        }}
-                        className="dm-latency-edit-method-select w-full px-2.5 py-1.5 text-xs font-mono bg-app-bg border border-app-border rounded text-app-text focus:outline-none focus:border-app-border-focus"
-                      >
-                        {HTTP_METHOD_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="sm:col-span-5">
-                      <label className="text-[11px] font-semibold text-app-muted block mb-1">URL Pattern</label>
-                      <input
-                        type="text"
-                        value={editPattern}
-                        onChange={(e) => { setEditPattern(e.target.value); if (editPatternError) setEditPatternError(''); }}
-                        placeholder="e.g. */users*"
-                        className={`w-full px-3 py-1.5 text-xs bg-app-bg border rounded text-app-text font-mono focus:outline-none ${
-                          editPatternError ? 'border-app-danger' : 'border-app-border focus:border-app-border-focus'
-                        }`}
-                      />
-                      {editPatternError && (
-                        <p className="text-[11px] text-app-danger mt-1">⚠️ {editPatternError}</p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Delay + Mock Status */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-[11px] font-semibold text-app-muted">
-                          Latency: {editDelay} ms
-                        </label>
-                        <div className="flex gap-1">
-                          {[500, 1500, 3000, 5000].map((d) => (
-                            <button
-                              key={d}
-                              type="button"
-                              onClick={() => setEditDelay(d)}
-                              className="px-1.5 py-0.5 text-[10px] rounded bg-app-bg hover:bg-app-elevated text-app-text font-mono border border-app-border"
-                            >
-                              {d >= 1000 ? `${d / 1000}s` : `${d}ms`}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      <input
-                        type="range"
-                        min="0"
-                        max="10000"
-                        step="100"
-                        value={editDelay}
-                        onChange={(e) => setEditDelay(Number(e.target.value))}
-                        className="w-full accent-app-primary"
-                      />
-                    </div>
-                    <div>
-                      <MockStatusSelector
-                        label="Mock Status"
-                        draft={editStatusDraft}
-                        onChange={setEditStatusDraft}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Mock Response Body (edit) */}
-                  <MockBodyField
-                    status={editStatusDraft.status}
-                    value={editMockBody}
-                    onChange={setEditMockBody}
-                    label="Custom Mock Body"
-                  />
-
-                  {/* Save / Cancel */}
-                  <div className="flex items-center gap-2 pt-0.5">
-                    <button
-                      onClick={() => handleSaveEdit(rule.id)}
-                      className="dm-latency-edit-save-btn flex items-center gap-1.5 px-3 py-1.5 bg-app-primary hover:bg-app-primary-hover text-white text-xs font-semibold rounded transition-colors"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      Save Changes
-                    </button>
-                    <button
-                      onClick={cancelEdit}
-                      className="px-3 py-1.5 text-xs text-app-muted hover:text-app-text rounded border border-app-border hover:bg-app-elevated transition-colors"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
+                <RuleForm
+                  mode="edit"
+                  formRef={editFormRef}
+                  name={editName}
+                  method={editMethod}
+                  pattern={editPattern}
+                  patternError={editPatternError}
+                  delay={editDelay}
+                  statusDraft={editStatusDraft}
+                  mockBody={editMockBody}
+                  onNameChange={setEditName}
+                  onMethodChange={(val) => {
+                    setEditMethod(val);
+                    if (editPatternError) setEditPatternError('');
+                  }}
+                  onPatternChange={(val) => {
+                    setEditPattern(val);
+                    if (editPatternError) setEditPatternError('');
+                  }}
+                  onDelayChange={setEditDelay}
+                  onStatusDraftChange={setEditStatusDraft}
+                  onMockBodyChange={setEditMockBody}
+                  onSubmit={() => handleSaveEdit(rule.id)}
+                  onCancel={cancelEdit}
+                />
               )}
             </div>
           ))
