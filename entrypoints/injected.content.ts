@@ -677,9 +677,15 @@ export default defineContentScript({
       const realXhr = new RealXMLHttpRequest();
       let trace: any = null;
       let matchingRule: LatencyRule | undefined = undefined;
+      let isAsyncRequest = true;
       let isThrottling = false;
       let isMocked = false;
+      let isVirtualTerminal = false;
+      let hasFinalized = false;
+      let terminalEventType: 'load' | 'error' | 'timeout' | 'abort' = 'load';
       let mockTimer: ReturnType<typeof setTimeout> | null = null;
+      let throttleTimer: ReturnType<typeof setTimeout> | null = null;
+      let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
       let virtualReadyState = 0;
       let virtualStatus = 0;
       let virtualStatusText = '';
@@ -692,7 +698,22 @@ export default defineContentScript({
         'x-chaos-mock': 'true',
       };
 
-      const useVirtualState = () => isThrottling || isMocked;
+      const useVirtualState = () => isThrottling || isMocked || isVirtualTerminal;
+
+      function clearAllXhrTimers() {
+        if (mockTimer !== null) {
+          clearTimeout(mockTimer);
+          mockTimer = null;
+        }
+        if (throttleTimer !== null) {
+          clearTimeout(throttleTimer);
+          throttleTimer = null;
+        }
+        if (timeoutTimer !== null) {
+          clearTimeout(timeoutTimer);
+          timeoutTimer = null;
+        }
+      }
 
       const userListeners: { type: string; listener: EventListenerOrEventListenerObject; options?: any }[] = [];
 
@@ -742,8 +763,47 @@ export default defineContentScript({
         }
       }
 
+      function emitXhrErrorTrace(statusText: string, errorMessage: string) {
+        if (!isMonitoringEnabled || !trace) return;
+        const duration = Math.round(performance.now() - trace.startTime);
+        emitTraceEvent({
+          id: trace.id,
+          url: trace.url,
+          method: trace.method,
+          type: 'xhr',
+          startTime: trace.startTimestamp,
+          endTime: Date.now(),
+          duration,
+          status: 0,
+          statusText,
+          requestHeaders: trace.requestHeaders ?? {},
+          requestBody: trace.requestBody ?? null,
+          error: errorMessage,
+          isSlow: duration > 500,
+          wasThrottled: trace.wasThrottled,
+          throttleDelayMs: trace.throttleDelayMs,
+        });
+      }
+
       function emitXhrTrace() {
-        if (!trace) return;
+        if (!isMonitoringEnabled || !trace) return;
+        if (terminalEventType === 'timeout') {
+          const timeoutVal = Number(realXhr.timeout) || 0;
+          emitXhrErrorTrace(
+            'Timeout',
+            timeoutVal > 0 ? `XHR timeout exceeded (${timeoutVal}ms)` : 'XHR request timed out'
+          );
+          return;
+        }
+        if (terminalEventType === 'error') {
+          emitXhrErrorTrace('Network Error', 'XMLHttpRequest network error');
+          return;
+        }
+        if (terminalEventType === 'abort') {
+          emitXhrErrorTrace('Aborted', 'Request aborted');
+          return;
+        }
+
         const duration = Math.round(performance.now() - trace.startTime);
 
         const rawHeaders = realXhr.getAllResponseHeaders();
@@ -817,17 +877,73 @@ export default defineContentScript({
         });
       }
 
+      function finalizeVirtualTerminal(
+        kind: 'timeout' | 'abort' | 'error',
+        errorMessage: string,
+        abortRealXhr: boolean = false
+      ) {
+        if (hasFinalized) return;
+        hasFinalized = true;
+        clearAllXhrTimers();
+        isThrottling = false;
+        isMocked = false;
+        isVirtualTerminal = true;
+
+        virtualReadyState = 4;
+        virtualStatus = 0;
+        virtualStatusText = '';
+        virtualResponse = realXhr.responseType === '' || realXhr.responseType === 'text' ? '' : null;
+        virtualResponseText = '';
+        virtualResponseXML = null;
+        virtualResponseURL = '';
+
+        if (abortRealXhr && realXhr.readyState !== 0 && realXhr.readyState !== 4) {
+          try {
+            realXhr.abort();
+          } catch {
+            // Ignore abort errors
+          }
+        }
+
+        const statusTextMap = {
+          timeout: 'Timeout',
+          abort: 'Aborted',
+          error: 'Network Error',
+        } as const;
+
+        emitXhrErrorTrace(statusTextMap[kind], errorMessage);
+
+        dispatchToUser(new Event('readystatechange'));
+        dispatchToUser(new ProgressEvent(kind));
+        dispatchToUser(new ProgressEvent('loadend'));
+      }
+
+      function scheduleVirtualTimeout(remainingMs: number, configuredTimeoutMs: number) {
+        if (timeoutTimer !== null) {
+          clearTimeout(timeoutTimer);
+        }
+        timeoutTimer = setTimeout(() => {
+          timeoutTimer = null;
+          finalizeVirtualTerminal(
+            'timeout',
+            `XHR timeout exceeded (${configuredTimeoutMs}ms)`,
+            true
+          );
+        }, Math.max(0, remainingMs));
+      }
+
       realXhr.addEventListener('loadstart', (e) => {
+        if (hasFinalized) return;
         dispatchToUser(e);
       });
 
       realXhr.addEventListener('progress', (e) => {
-        if (!isThrottling) {
-          dispatchToUser(e);
-        }
+        if (hasFinalized || isThrottling) return;
+        dispatchToUser(e);
       });
 
       realXhr.addEventListener('readystatechange', (e) => {
+        if (hasFinalized) return;
         if (!isThrottling) {
           dispatchToUser(e);
         } else if (realXhr.readyState < 4) {
@@ -837,38 +953,75 @@ export default defineContentScript({
       });
 
       realXhr.addEventListener('load', (e) => {
+        if (hasFinalized) return;
+        terminalEventType = 'load';
         if (!isThrottling) {
           dispatchToUser(e);
         }
       });
 
       realXhr.addEventListener('error', (e) => {
+        if (hasFinalized) return;
+        terminalEventType = 'error';
         if (!isThrottling) {
           dispatchToUser(e);
         }
       });
 
       realXhr.addEventListener('timeout', (e) => {
-        if (!isThrottling) {
-          dispatchToUser(e);
+        if (hasFinalized) return;
+        terminalEventType = 'timeout';
+        if (isThrottling) {
+          const timeoutVal = Number(realXhr.timeout) || 0;
+          finalizeVirtualTerminal(
+            'timeout',
+            timeoutVal > 0 ? `XHR timeout exceeded (${timeoutVal}ms)` : 'XHR request timed out',
+            false
+          );
+          return;
         }
+        dispatchToUser(e);
       });
 
       realXhr.addEventListener('abort', (e) => {
-        if (!isThrottling) {
-          dispatchToUser(e);
+        if (hasFinalized) return;
+        terminalEventType = 'abort';
+        if (isThrottling) {
+          finalizeVirtualTerminal('abort', 'Request aborted', false);
+          return;
         }
+        dispatchToUser(e);
       });
 
       realXhr.addEventListener('loadend', (e) => {
+        if (hasFinalized) return;
         if (!isThrottling) {
+          if (timeoutTimer !== null) {
+            clearTimeout(timeoutTimer);
+            timeoutTimer = null;
+          }
+          hasFinalized = true;
           emitXhrTrace();
           dispatchToUser(e);
           return;
         }
 
         const delayMs = matchingRule?.delayMs || 0;
-        setTimeout(() => {
+        const capturedOutcome = terminalEventType;
+        throttleTimer = setTimeout(() => {
+          throttleTimer = null;
+          if (hasFinalized) return;
+          if (timeoutTimer !== null) {
+            clearTimeout(timeoutTimer);
+            timeoutTimer = null;
+          }
+          hasFinalized = true;
+
+          if (capturedOutcome !== 'load') {
+            finalizeVirtualTerminalFromDelayedOutcome();
+            return;
+          }
+
           virtualReadyState = realXhr.readyState;
           virtualStatus = realXhr.status;
           virtualStatusText = realXhr.statusText;
@@ -884,6 +1037,22 @@ export default defineContentScript({
           dispatchToUser(new ProgressEvent('load'));
           dispatchToUser(e);
         }, delayMs);
+
+        function finalizeVirtualTerminalFromDelayedOutcome() {
+          isThrottling = false;
+          isVirtualTerminal = true;
+          virtualReadyState = 4;
+          virtualStatus = 0;
+          virtualStatusText = '';
+          virtualResponse = realXhr.responseType === '' || realXhr.responseType === 'text' ? '' : null;
+          virtualResponseText = '';
+          virtualResponseXML = null;
+          virtualResponseURL = '';
+          emitXhrTrace();
+          dispatchToUser(new Event('readystatechange'));
+          dispatchToUser(new ProgressEvent(capturedOutcome));
+          dispatchToUser(e);
+        }
       });
 
       const proxy: any = {
@@ -919,6 +1088,18 @@ export default defineContentScript({
         },
         set timeout(val) {
           realXhr.timeout = val;
+          // Support dynamic timeout updates while mocked or throttled requests are in flight
+          if (trace && trace.startTime > 0 && !hasFinalized && (isThrottling || isMocked) && isAsyncRequest) {
+            const numericTimeout = Number(val) || 0;
+            if (timeoutTimer !== null) {
+              clearTimeout(timeoutTimer);
+              timeoutTimer = null;
+            }
+            if (numericTimeout > 0) {
+              const elapsed = performance.now() - trace.startTime;
+              scheduleVirtualTimeout(numericTimeout - elapsed, numericTimeout);
+            }
+          }
         },
         get withCredentials() {
           return realXhr.withCredentials;
@@ -949,12 +1130,13 @@ export default defineContentScript({
 
         open(method: string, url: string | URL, async: boolean = true, user?: string | null, password?: string | null) {
           const urlStr = typeof url === 'string' ? url : url.toString();
-          if (mockTimer !== null) {
-            clearTimeout(mockTimer);
-            mockTimer = null;
-          }
+          clearAllXhrTimers();
+          isAsyncRequest = async !== false;
           isThrottling = false;
           isMocked = false;
+          isVirtualTerminal = false;
+          hasFinalized = false;
+          terminalEventType = 'load';
           virtualReadyState = 1;
           virtualStatus = 0;
           virtualStatusText = '';
@@ -989,6 +1171,11 @@ export default defineContentScript({
         },
 
         send(body?: any) {
+          clearAllXhrTimers();
+          hasFinalized = false;
+          isVirtualTerminal = false;
+          terminalEventType = 'load';
+
           if (trace) {
             trace.startTime = performance.now();
             trace.startTimestamp = Date.now();
@@ -996,11 +1183,7 @@ export default defineContentScript({
               if (typeof body === 'string') {
                 trace.requestBody = body;
               } else if (body instanceof FormData) {
-                const obj: Record<string, any> = {};
-                body.forEach((v, k) => {
-                  obj[k] = typeof v === 'string' ? v : `[File: ${v.name}]`;
-                });
-                trace.requestBody = JSON.stringify(obj);
+                trace.requestBody = serializeFormData(body);
               } else {
                 trace.requestBody = '[XHR Payload]';
               }
@@ -1025,6 +1208,8 @@ export default defineContentScript({
             }
           }
 
+          const configuredTimeout = isAsyncRequest && realXhr.timeout > 0 ? realXhr.timeout : 0;
+
           // ── Mock Status intercept (XHR) ──
           const rawMockStatus =
             isMonitoringEnabled && matchingRule?.mockStatus && matchingRule.mockStatus > 0
@@ -1037,47 +1222,65 @@ export default defineContentScript({
             isMocked = true;
             virtualReadyState = realXhr.readyState || 1;
             const delayMs = activeRule.delayMs || 0;
-            mockTimer = setTimeout(() => {
-              mockTimer = null;
-              const mockBody = buildMockBody(activeRule, effectiveMockStatus);
-              const parsedBody = mockBody === null
-                ? null
-                : (() => { try { return JSON.parse(mockBody); } catch { return mockBody; } })();
 
-              // Synthesise virtual state without hitting the network
-              virtualReadyState = 4;
-              virtualStatus = effectiveMockStatus;
-              virtualStatusText = `Chaos Mock ${effectiveMockStatus}`;
-              virtualResponse = mockBody === null
-                ? (realXhr.responseType === 'json' ? null : '')
-                : (realXhr.responseType === 'json' ? parsedBody : mockBody);
-              virtualResponseText = mockBody ?? '';
-              virtualResponseURL = typeof trace?.url === 'string' ? trace.url : '';
+            const scheduleMockResponse = () => {
+              mockTimer = setTimeout(() => {
+                mockTimer = null;
+                if (hasFinalized) return;
+                clearAllXhrTimers();
+                hasFinalized = true;
 
-              emitTraceEvent({
-                id: trace?.id ?? '',
-                url: trace?.url ?? '',
-                method: trace?.method ?? 'GET',
-                type: 'xhr',
-                startTime: trace?.startTimestamp ?? Date.now(),
-                endTime: Date.now(),
-                duration: Math.round(performance.now() - (trace?.startTime ?? 0)),
-                status: effectiveMockStatus,
-                statusText: `Chaos Mock ${effectiveMockStatus}`,
-                requestHeaders: trace?.requestHeaders ?? {},
-                requestBody: trace?.requestBody ?? null,
-                responseHeaders: { ...virtualHeaders },
-                responseBody: mockBody,
-                size: mockBody ? new Blob([mockBody]).size : 0,
-                isSlow: (activeRule.delayMs ?? 0) > 500,
-                wasThrottled: true,
-                throttleDelayMs: delayMs,
-              });
+                const mockBody = buildMockBody(activeRule, effectiveMockStatus);
+                const parsedBody = mockBody === null
+                  ? null
+                  : (() => { try { return JSON.parse(mockBody); } catch { return mockBody; } })();
 
-              dispatchToUser(new Event('readystatechange'));
-              dispatchToUser(new ProgressEvent('load'));
-              dispatchToUser(new ProgressEvent('loadend'));
-            }, delayMs);
+                // Synthesise virtual state without hitting the network
+                virtualReadyState = 4;
+                virtualStatus = effectiveMockStatus;
+                virtualStatusText = `Chaos Mock ${effectiveMockStatus}`;
+                virtualResponse = mockBody === null
+                  ? (realXhr.responseType === 'json' ? null : '')
+                  : (realXhr.responseType === 'json' ? parsedBody : mockBody);
+                virtualResponseText = mockBody ?? '';
+                virtualResponseURL = typeof trace?.url === 'string' ? trace.url : '';
+
+                emitTraceEvent({
+                  id: trace?.id ?? '',
+                  url: trace?.url ?? '',
+                  method: trace?.method ?? 'GET',
+                  type: 'xhr',
+                  startTime: trace?.startTimestamp ?? Date.now(),
+                  endTime: Date.now(),
+                  duration: Math.round(performance.now() - (trace?.startTime ?? 0)),
+                  status: effectiveMockStatus,
+                  statusText: `Chaos Mock ${effectiveMockStatus}`,
+                  requestHeaders: trace?.requestHeaders ?? {},
+                  requestBody: trace?.requestBody ?? null,
+                  responseHeaders: { ...virtualHeaders },
+                  responseBody: mockBody,
+                  size: mockBody ? new Blob([mockBody]).size : 0,
+                  isSlow: (activeRule.delayMs ?? 0) > 500,
+                  wasThrottled: true,
+                  throttleDelayMs: delayMs,
+                });
+
+                dispatchToUser(new Event('readystatechange'));
+                dispatchToUser(new ProgressEvent('load'));
+                dispatchToUser(new ProgressEvent('loadend'));
+              }, delayMs);
+            };
+
+            // Register timeout first when timeout <= delay so timeout wins ties consistently
+            if (configuredTimeout > 0 && delayMs >= configuredTimeout) {
+              scheduleVirtualTimeout(configuredTimeout, configuredTimeout);
+              scheduleMockResponse();
+            } else {
+              scheduleMockResponse();
+              if (configuredTimeout > 0) {
+                scheduleVirtualTimeout(configuredTimeout, configuredTimeout);
+              }
+            }
 
             // Do NOT send the real XHR at all
             return;
@@ -1085,6 +1288,9 @@ export default defineContentScript({
 
           if (isMonitoringEnabled && matchingRule && matchingRule.delayMs > 0) {
             isThrottling = true;
+            if (configuredTimeout > 0) {
+              scheduleVirtualTimeout(configuredTimeout, configuredTimeout);
+            }
           } else {
             isThrottling = false;
           }
@@ -1093,42 +1299,20 @@ export default defineContentScript({
         },
 
         abort() {
-          if (mockTimer !== null) {
-            clearTimeout(mockTimer);
-            mockTimer = null;
-            if (isMocked && virtualReadyState !== 4) {
-              virtualReadyState = 4;
-              virtualStatus = 0;
-              virtualStatusText = '';
-              if (trace) {
-                emitTraceEvent({
-                  id: trace.id,
-                  url: trace.url,
-                  method: trace.method,
-                  type: 'xhr',
-                  startTime: trace.startTimestamp ?? Date.now(),
-                  endTime: Date.now(),
-                  duration: Math.round(performance.now() - (trace.startTime ?? 0)),
-                  status: 0,
-                  statusText: 'Aborted',
-                  requestHeaders: trace.requestHeaders ?? {},
-                  requestBody: trace.requestBody ?? null,
-                  error: 'Request aborted',
-                  wasThrottled: trace.wasThrottled,
-                  throttleDelayMs: trace.throttleDelayMs,
-                });
-              }
-              dispatchToUser(new Event('readystatechange'));
-              dispatchToUser(new ProgressEvent('abort'));
-              dispatchToUser(new ProgressEvent('loadend'));
-            }
+          if (hasFinalized) {
             return;
           }
-          isThrottling = false;
+          if (isMocked || isThrottling) {
+            finalizeVirtualTerminal('abort', 'Request aborted', isThrottling);
+            return;
+          }
           return realXhr.abort();
         },
 
         getAllResponseHeaders() {
+          if (isVirtualTerminal) {
+            return '';
+          }
           if (isMocked) {
             return Object.entries(virtualHeaders)
               .map(([k, v]) => `${k}: ${v}\r\n`)
@@ -1138,6 +1322,9 @@ export default defineContentScript({
         },
 
         getResponseHeader(header: string) {
+          if (isVirtualTerminal) {
+            return null;
+          }
           if (isMocked) {
             return virtualHeaders[header.toLowerCase()] ?? null;
           }
