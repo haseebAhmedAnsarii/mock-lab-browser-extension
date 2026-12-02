@@ -144,9 +144,48 @@ export default defineContentScript({
     // --------------------------------------------------------------------------
     // Intercept Fetch API
     // --------------------------------------------------------------------------
-    const MAX_CAPTURED_REQUEST_BYTES = 256 * 1024;
+    const MAX_CAPTURED_BODY_BYTES = 256 * 1024;
+    const MAX_CLONE_RESPONSE_BYTES = 2 * 1024 * 1024;
+    const REQUEST_STREAM_TIMEOUT_MS = 500;
+    const RESPONSE_STREAM_TIMEOUT_MS = 3000;
+
+    const LIVE_STREAM_CONTENT_TYPE_RE =
+      /^(text\/event-stream|multipart\/x-mixed-replace)\b/i;
+
     const BINARY_CONTENT_TYPE_RE =
-      /^(image|video|audio|font)\/|application\/(octet-stream|pdf|zip|gzip|wasm)/i;
+      /^(image\/(?!svg\+xml)|video\/|audio\/|font\/)|application\/(octet-stream|pdf|zip|x-zip-compressed|gzip|x-gzip|x-tar|x-bzip2|x-7z-compressed|vnd\.rar|wasm|protobuf|x-protobuf|msgpack|cbor|msword|vnd\.ms-excel|vnd\.ms-powerpoint|vnd\.openxmlformats-officedocument\.|grpc)/i;
+
+    function formatByteSize(bytes: number): string {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function parseContentLength(value?: string | null): number | null {
+      if (!value) return null;
+      const parsed = Number.parseInt(value, 10);
+      return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+    }
+
+    function classifySkippedBody(contentType: string, headerSize: number | null): string | null {
+      const normalized = contentType.toLowerCase();
+      const shortType = normalized.split(';')[0].trim();
+
+      if (normalized && LIVE_STREAM_CONTENT_TYPE_RE.test(normalized)) {
+        return `[Live Stream Skipped (${shortType})]`;
+      }
+      if (normalized && BINARY_CONTENT_TYPE_RE.test(normalized)) {
+        return `[Binary Response Skipped (${shortType})]`;
+      }
+      if (headerSize !== null && headerSize > MAX_CLONE_RESPONSE_BYTES) {
+        return `[Large Response Skipped (${formatByteSize(headerSize)} exceeds ${formatByteSize(MAX_CLONE_RESPONSE_BYTES)} limit)]`;
+      }
+      return null;
+    }
+
+    function measureTextBytes(text: string): number {
+      return text.length <= MAX_CLONE_RESPONSE_BYTES ? new Blob([text]).size : text.length;
+    }
 
     function serializeFormData(fd: FormData): string {
       const entries: Record<string, any> = {};
@@ -185,6 +224,109 @@ export default defineContentScript({
       return '[Binary/Stream Body]';
     }
 
+    function truncateCapturedText(
+      text: string,
+      maxBytes: number,
+      totalKnownBytes?: number
+    ): string {
+      if (text.length * 3 <= maxBytes) {
+        return text;
+      }
+
+      const encoder = new TextEncoder();
+      const prefix = text.slice(0, maxBytes);
+      const encoded = encoder.encode(prefix);
+      if (encoded.byteLength <= maxBytes && text.length <= maxBytes) {
+        return text;
+      }
+
+      const clippedBytes = encoded.byteLength > maxBytes ? encoded.subarray(0, maxBytes) : encoded;
+      let clippedText = new TextDecoder().decode(clippedBytes);
+      if (encoded.byteLength > maxBytes && clippedText.endsWith('\uFFFD')) {
+        clippedText = clippedText.slice(0, -1);
+      }
+
+      const totalLabel =
+        totalKnownBytes && totalKnownBytes > maxBytes
+          ? ` of ${formatByteSize(totalKnownBytes)}`
+          : '';
+      return `${clippedText}\n\n...[Truncated at ${formatByteSize(maxBytes)}${totalLabel}]`;
+    }
+
+    interface BoundedStreamResult {
+      text: string | null;
+      bytesRead: number;
+      truncated: boolean;
+      timedOut: boolean;
+    }
+
+    async function readBoundedTextStream(
+      stream: ReadableStream<Uint8Array>,
+      maxBytes: number,
+      timeoutMs: number
+    ): Promise<BoundedStreamResult> {
+      const reader = stream.getReader();
+      const chunks: Uint8Array[] = [];
+      let bytesRead = 0;
+      let truncated = false;
+      let timedOut = false;
+
+      let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const pump = (async () => {
+        while (!timedOut) {
+          const { done, value } = await reader.read();
+          if (done || timedOut) break;
+          if (!value) continue;
+
+          if (bytesRead + value.byteLength > maxBytes) {
+            const remaining = maxBytes - bytesRead;
+            if (remaining > 0) {
+              chunks.push(value.subarray(0, remaining));
+              bytesRead += remaining;
+            }
+            truncated = true;
+            await reader.cancel().catch(() => {});
+            break;
+          }
+
+          chunks.push(value);
+          bytesRead += value.byteLength;
+        }
+      })().catch(() => {});
+
+      const timeoutPromise = new Promise<void>((resolve) => {
+        timeoutTimer = setTimeout(() => {
+          timedOut = true;
+          reader.cancel().catch(() => {});
+          resolve();
+        }, timeoutMs);
+      });
+
+      await Promise.race([pump, timeoutPromise]);
+      if (timeoutTimer !== null) {
+        clearTimeout(timeoutTimer);
+      }
+
+      if (bytesRead === 0) {
+        return { text: null, bytesRead: 0, truncated, timedOut };
+      }
+
+      const combined = new Uint8Array(bytesRead);
+      let offset = 0;
+      for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+
+      return {
+        text: new TextDecoder().decode(combined),
+        bytesRead,
+        truncated,
+        timedOut,
+      };
+    }
+
     async function readClonedRequestBody(
       clonedReq: Request,
       headers: Record<string, string>
@@ -204,79 +346,32 @@ export default defineContentScript({
           }
         }
 
-        if (contentType && BINARY_CONTENT_TYPE_RE.test(contentType)) {
+        if (contentType && (BINARY_CONTENT_TYPE_RE.test(contentType) || LIVE_STREAM_CONTENT_TYPE_RE.test(contentType))) {
           clonedReq.body?.cancel().catch(() => {});
           return '[Binary/Stream Body]';
         }
 
         if (!clonedReq.body) {
           const text = await clonedReq.text();
-          return text || null;
+          return text ? truncateCapturedText(text, MAX_CAPTURED_BODY_BYTES) : null;
         }
 
-        const reader = clonedReq.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let totalBytes = 0;
-        let truncated = false;
+        const { text, truncated, timedOut } = await readBoundedTextStream(
+          clonedReq.body,
+          MAX_CAPTURED_BODY_BYTES,
+          REQUEST_STREAM_TIMEOUT_MS
+        );
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value) continue;
-
-          if (totalBytes + value.byteLength > MAX_CAPTURED_REQUEST_BYTES) {
-            const remaining = MAX_CAPTURED_REQUEST_BYTES - totalBytes;
-            if (remaining > 0) {
-              chunks.push(value.subarray(0, remaining));
-              totalBytes += remaining;
-            }
-            truncated = true;
-            await reader.cancel().catch(() => {});
-            break;
-          }
-
-          chunks.push(value);
-          totalBytes += value.byteLength;
+        if (timedOut) {
+          return text ? `${text}\n...[Streaming Request Body]` : '[Streaming Request Body]';
         }
-
-        if (totalBytes === 0) return null;
-
-        const combined = new Uint8Array(totalBytes);
-        let offset = 0;
-        for (const chunk of chunks) {
-          combined.set(chunk, offset);
-          offset += chunk.byteLength;
+        if (truncated && text !== null) {
+          return `${text}\n...[Truncated at ${formatByteSize(MAX_CAPTURED_BODY_BYTES)}]`;
         }
-
-        const decoded = new TextDecoder().decode(combined);
-        return truncated ? `${decoded}\n...[Truncated]` : decoded;
+        return text;
       } catch {
         return '[Unreadable Request Body]';
       }
-    }
-
-    // Timeout prevents unclosed duplex streams from hanging trace emission
-    function readClonedRequestBodyWithTimeout(
-      clonedReq: Request,
-      headers: Record<string, string>,
-      timeoutMs: number = 500
-    ): Promise<string | null> {
-      return new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          clonedReq.body?.cancel().catch(() => {});
-          resolve('[Streaming Request Body]');
-        }, timeoutMs);
-
-        readClonedRequestBody(clonedReq, headers)
-          .then((body) => {
-            clearTimeout(timer);
-            resolve(body);
-          })
-          .catch(() => {
-            clearTimeout(timer);
-            resolve('[Unreadable Request Body]');
-          });
-      });
     }
 
     const originalFetch = window.fetch;
@@ -329,7 +424,7 @@ export default defineContentScript({
       }
 
       const requestBodyPromise: Promise<string | null> = clonedRequestForBody
-        ? readClonedRequestBodyWithTimeout(clonedRequestForBody, requestHeaders)
+        ? readClonedRequestBody(clonedRequestForBody, requestHeaders)
         : Promise.resolve(requestBody);
 
       // Normalize method & check Route-Level Latency & Chaos Rules
@@ -447,46 +542,103 @@ export default defineContentScript({
         }
 
         const duration = Math.round(performance.now() - startTime);
+        const responseHeaders = extractFetchHeaders(response.headers);
+        const contentType = responseHeaders['content-type'] || '';
+        const headerSize = parseContentLength(responseHeaders['content-length']);
 
-        // Clone response to read body without consuming the consumer's stream
-        const responseClone = response.clone();
-        const responseHeaders: Record<string, string> = {};
-        response.headers.forEach((val, key) => {
-          responseHeaders[key] = val;
-        });
-
-        let responseBody: string | null = null;
-        let size = 0;
-
-        try {
-          const text = await responseClone.text();
-          responseBody = text;
-          size = new Blob([text]).size;
-        } catch {
-          responseBody = '[Unreadable Response Body]';
+        let skipReason: string | null = null;
+        if (response.type === 'opaque' || response.type === 'opaqueredirect') {
+          skipReason = '[Opaque Response Skipped]';
+        } else if (response.body && !NULL_BODY_STATUSES.has(response.status)) {
+          skipReason = classifySkippedBody(contentType, headerSize);
         }
 
-        const resolvedRequestBody = await requestBodyPromise;
+        const emitCompletedFetch = (
+          resolvedRequestBody: string | null,
+          responseBody: string | null,
+          size: number
+        ) => {
+          emitTraceEvent({
+            id: requestId,
+            url,
+            method,
+            type: 'fetch',
+            startTime: startTimestamp,
+            endTime: Date.now(),
+            duration,
+            status: response.status,
+            statusText: response.statusText,
+            requestHeaders,
+            requestBody: resolvedRequestBody,
+            responseHeaders,
+            responseBody,
+            size,
+            isSlow: duration > 500,
+            wasThrottled,
+            throttleDelayMs,
+          });
+        };
 
-        emitTraceEvent({
-          id: requestId,
-          url,
-          method,
-          type: 'fetch',
-          startTime: startTimestamp,
-          endTime: Date.now(),
-          duration,
-          status: response.status,
-          statusText: response.statusText,
-          requestHeaders,
-          requestBody: resolvedRequestBody,
-          responseHeaders,
-          responseBody,
-          size,
-          isSlow: duration > 500,
-          wasThrottled,
-          throttleDelayMs,
-        });
+        if (skipReason !== null || !response.body || NULL_BODY_STATUSES.has(response.status)) {
+          void requestBodyPromise
+            .then((resolvedRequestBody) => emitCompletedFetch(resolvedRequestBody, skipReason, headerSize ?? 0))
+            .catch(() => {});
+          return response;
+        }
+
+        // Clone synchronously before returning so live/slow caller streams are never blocked
+        let responseClone: Response | null = null;
+        try {
+          responseClone = response.clone();
+        } catch {
+          responseClone = null;
+        }
+
+        void (async () => {
+          let responseBody: string | null = null;
+          let size = headerSize ?? 0;
+
+          if (!responseClone) {
+            responseBody = '[Unreadable Response Body]';
+          } else if (!responseClone.body) {
+            try {
+              const text = await responseClone.text();
+              if (text) {
+                size = headerSize ?? measureTextBytes(text);
+                responseBody = truncateCapturedText(text, MAX_CAPTURED_BODY_BYTES, size);
+              }
+            } catch {
+              responseBody = '[Unreadable Response Body]';
+            }
+          } else {
+            try {
+              const { text, bytesRead, truncated, timedOut } = await readBoundedTextStream(
+                responseClone.body,
+                MAX_CAPTURED_BODY_BYTES,
+                RESPONSE_STREAM_TIMEOUT_MS
+              );
+              size = headerSize ?? bytesRead;
+              if (timedOut) {
+                responseBody = text
+                  ? `${text}\n\n...[Stream Capture Timed Out after ${RESPONSE_STREAM_TIMEOUT_MS / 1000}s]`
+                  : '[Streaming Response Skipped (Timed Out)]';
+              } else if (truncated && text !== null) {
+                const totalLabel =
+                  headerSize && headerSize > MAX_CAPTURED_BODY_BYTES
+                    ? ` of ${formatByteSize(headerSize)}`
+                    : '';
+                responseBody = `${text}\n\n...[Truncated at ${formatByteSize(MAX_CAPTURED_BODY_BYTES)}${totalLabel}]`;
+              } else {
+                responseBody = text;
+              }
+            } catch {
+              responseBody = '[Unreadable Response Body]';
+            }
+          }
+
+          const resolvedRequestBody = await requestBodyPromise;
+          emitCompletedFetch(resolvedRequestBody, responseBody, size);
+        })().catch(() => {});
 
         return response;
       } catch (err: any) {
@@ -606,14 +758,39 @@ export default defineContentScript({
           }
         }
 
+        const xhrContentType = responseHeaders['content-type'] || '';
+        const xhrHeaderSize = parseContentLength(responseHeaders['content-length']);
+        const skipReason = classifySkippedBody(xhrContentType, xhrHeaderSize);
+
         let responseBody: string | null = null;
+        let size = xhrHeaderSize ?? 0;
+
         try {
-          if (realXhr.responseType === '' || realXhr.responseType === 'text') {
-            responseBody = realXhr.responseText;
+          if (skipReason !== null) {
+            responseBody = skipReason;
+          } else if (realXhr.responseType === '' || realXhr.responseType === 'text') {
+            const rawText = realXhr.responseText;
+            if (rawText) {
+              size = xhrHeaderSize ?? measureTextBytes(rawText);
+              responseBody = truncateCapturedText(rawText, MAX_CAPTURED_BODY_BYTES, size);
+            }
           } else if (realXhr.responseType === 'json') {
-            responseBody = JSON.stringify(realXhr.response);
+            if (realXhr.response !== null && realXhr.response !== undefined) {
+              const serialized = JSON.stringify(realXhr.response);
+              if (serialized) {
+                size = xhrHeaderSize ?? measureTextBytes(serialized);
+                responseBody = truncateCapturedText(serialized, MAX_CAPTURED_BODY_BYTES, size);
+              }
+            }
           } else {
-            responseBody = `[${realXhr.responseType} Response]`;
+            responseBody = `[${realXhr.responseType} Response Skipped]`;
+            if (xhrHeaderSize === null) {
+              if (realXhr.response instanceof ArrayBuffer) {
+                size = realXhr.response.byteLength;
+              } else if (typeof Blob !== 'undefined' && realXhr.response instanceof Blob) {
+                size = realXhr.response.size;
+              }
+            }
           }
         } catch {
           responseBody = '[Unreadable XHR Response]';
@@ -633,7 +810,7 @@ export default defineContentScript({
           requestBody: trace.requestBody,
           responseHeaders,
           responseBody,
-          size: responseBody ? new Blob([responseBody]).size : 0,
+          size,
           isSlow: duration > 500,
           wasThrottled: trace.wasThrottled,
           throttleDelayMs: trace.throttleDelayMs,
