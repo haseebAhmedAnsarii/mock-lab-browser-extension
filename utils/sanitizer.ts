@@ -7,15 +7,9 @@ export const DEFAULT_SANITIZER_CONFIG: SanitizerConfig = {
   customMaskKeys: ['password', 'secret', 'token', 'access_token', 'private_key', 'credit_card'],
 };
 
-const SENSITIVE_HEADERS = [
-  'authorization',
-  'cookie',
-  'set-cookie',
-  'x-api-key',
-  'api-key',
-  'x-auth-token',
-  'proxy-authorization',
-];
+const AUTH_HEADERS = new Set(['authorization', 'proxy-authorization']);
+const COOKIE_HEADERS = new Set(['cookie', 'set-cookie']);
+const API_KEY_HEADERS = new Set(['x-api-key', 'api-key', 'x-auth-token']);
 
 const SENSITIVE_KEY_PATTERN =
   /password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|private[_-]?key|credit[_-]?card|card[_-]?number|cvv|ssn|session|jwt|auth/i;
@@ -25,10 +19,13 @@ const JWT_VALUE_PATTERN = /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_
 export const MASKED_PLACEHOLDER = '•••••••• [MASKED]';
 export const URL_MASKED_PLACEHOLDER = '__MASKED__';
 
+function matchesCustomMaskKey(lowerKey: string, config: SanitizerConfig): boolean {
+  return config.customMaskKeys.some((k) => lowerKey.includes(k.toLowerCase()));
+}
+
 function isSensitiveKeyName(key: string, config: SanitizerConfig): boolean {
   if (SENSITIVE_KEY_PATTERN.test(key)) return true;
-  const lowerKey = key.toLowerCase();
-  return config.customMaskKeys.some((k) => lowerKey.includes(k.toLowerCase()));
+  return matchesCustomMaskKey(key.toLowerCase(), config);
 }
 
 function looksLikeJwt(value: string): boolean {
@@ -60,18 +57,22 @@ export function sanitizeHeaders(
 
   for (const [key, value] of Object.entries(headers)) {
     const lowerKey = key.toLowerCase();
+    const isCustom = matchesCustomMaskKey(lowerKey, config);
 
-    if (
-      (config.maskAuthorization && (lowerKey === 'authorization' || lowerKey === 'proxy-authorization')) ||
-      (config.maskCookies && (lowerKey === 'cookie' || lowerKey === 'set-cookie')) ||
-      (config.maskApiKeys && SENSITIVE_HEADERS.includes(lowerKey)) ||
-      isSensitiveKeyName(key, config) ||
-      (typeof value === 'string' && looksLikeJwt(value))
-    ) {
-      sanitized[key] = formatMaskedHeaderValue(value);
+    let shouldMask = false;
+    if (isCustom || (typeof value === 'string' && looksLikeJwt(value))) {
+      shouldMask = true;
+    } else if (AUTH_HEADERS.has(lowerKey)) {
+      shouldMask = config.maskAuthorization;
+    } else if (COOKIE_HEADERS.has(lowerKey)) {
+      shouldMask = config.maskCookies;
+    } else if (API_KEY_HEADERS.has(lowerKey)) {
+      shouldMask = config.maskApiKeys;
     } else {
-      sanitized[key] = value;
+      shouldMask = SENSITIVE_KEY_PATTERN.test(key);
     }
+
+    sanitized[key] = shouldMask ? formatMaskedHeaderValue(value) : value;
   }
 
   return sanitized;

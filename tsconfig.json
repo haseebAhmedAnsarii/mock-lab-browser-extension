@@ -20,7 +20,9 @@
     "components/**/*",
     "utils/**/*",
     "assets/**/*",
-    "wxt.config.ts"
+    "tests/**/*",
+    "wxt.config.ts",
+    "vitest.config.ts"
   ]
 }
 
