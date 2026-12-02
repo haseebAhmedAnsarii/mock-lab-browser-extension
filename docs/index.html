@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Dev Mock &amp; Chaos Testing Palette | APITrace</title>
+    <meta
+      name="description"
+      content="UI stress & chaos testing palette, empty-state simulator, route latency throttle, and frontend API debugging assistant."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23eb880c'/%3E%3Cstop offset='100%25' stop-color='%23b45309'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Cpath d='M36 10 18 35h13l-3 19 18-25H33l3-19Z' fill='%23fcfbf7'/%3E%3C/svg%3E"
+    />
+    <style>
+      :root {
+        --bg: #0c0c0f;
+        --surface: #151519;
+        --surface-muted: #1c1c22;
+        --border: #27272f;
+        --text: #f4f4f5;
+        --text-muted: #a1a1aa;
+        --accent: #f59e0b;
+        --accent-strong: #fbbf24;
+        --accent-ink: #18181b;
+        --badge-bg: rgba(245, 158, 11, 0.14);
+        --badge-border: rgba(245, 158, 11, 0.35);
+      }
+
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #fafaf9;
+          --surface: #ffffff;
+          --surface-muted: #f5f5f4;
+          --border: #e7e5e4;
+          --text: #18181b;
+          --text-muted: #52525b;
+          --accent: #b45309;
+          --accent-strong: #92400e;
+          --accent-ink: #ffffff;
+          --badge-bg: rgba(180, 83, 9, 0.1);
+          --badge-border: rgba(180, 83, 9, 0.28);
+        }
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        line-height: 1.6;
+        -webkit-text-size-adjust: 100%;
+      }
+
+      body {
+        margin: 0;
+        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+          Roboto, sans-serif;
+        background-color: var(--bg);
+        color: var(--text);
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+
+      a {
+        color: var(--accent);
+        text-underline-offset: 3px;
+        overflow-wrap: anywhere;
+      }
+
+      a:hover {
+        color: var(--accent-strong);
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+        border-radius: 6px;
+      }
+
+      .skip-link {
+        position: absolute;
+        left: -9999px;
+        top: 0;
+        background: var(--accent);
+        color: var(--accent-ink);
+        padding: 0.6rem 1rem;
+        font-weight: 600;
+        text-decoration: none;
+        z-index: 100;
+      }
+
+      .skip-link:focus {
+        left: 1rem;
+        top: 1rem;
+      }
+
+      .container {
+        width: 100%;
+        max-width: 980px;
+        margin: 0 auto;
+        padding-inline: clamp(0.85rem, 3vw, 1.25rem);
+      }
+
+      .site-header {
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+
+      .header-inner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding-block: 0.95rem;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.7rem;
+        color: var(--text);
+        text-decoration: none;
+        font-weight: 700;
+        font-size: 1rem;
+      }
+
+      .brand-badge {
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(135deg, #eb880c, #b45309);
+        border: 1px solid #78350f;
+      }
+
+      .nav-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 1.25rem;
+        font-size: 0.92rem;
+      }
+
+      .nav-links a {
+        color: var(--text-muted);
+        text-decoration: none;
+        font-weight: 500;
+      }
+
+      .nav-links a:hover,
+      .nav-links a[aria-current="page"] {
+        color: var(--text);
+      }
+
+      main {
+        flex: 1;
+        padding-block: 3rem 4rem;
+      }
+
+      .hero {
+        margin-bottom: 2.75rem;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.25rem 0.7rem;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        background: var(--badge-bg);
+        border: 1px solid var(--badge-border);
+        color: var(--accent);
+        margin-bottom: 1rem;
+      }
+
+      h1 {
+        margin: 0 0 0.85rem;
+        font-size: clamp(1.85rem, 4vw, 2.65rem);
+        line-height: 1.15;
+        letter-spacing: -0.025em;
+        max-width: 24ch;
+      }
+
+      .lead {
+        margin: 0 0 1.5rem;
+        color: var(--text-muted);
+        font-size: clamp(1rem, 1.5vw, 1.12rem);
+        max-width: 65ch;
+      }
+
+      .cta-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.85rem;
+        align-items: center;
+      }
+
+      .btn-primary,
+      .btn-secondary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0.68rem 1.2rem;
+        border-radius: 10px;
+        font-size: 0.95rem;
+        font-weight: 600;
+        text-decoration: none;
+        transition: transform 0.15s ease, opacity 0.15s ease;
+      }
+
+      .btn-primary {
+        background: var(--accent);
+        color: var(--accent-ink);
+      }
+
+      .btn-primary:hover {
+        color: var(--accent-ink);
+        opacity: 0.92;
+      }
+
+      .btn-secondary {
+        background: var(--surface);
+        color: var(--text);
+        border: 1px solid var(--border);
+      }
+
+      .btn-secondary:hover {
+        color: var(--text);
+        border-color: var(--accent);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .btn-primary,
+        .btn-secondary {
+          transition: none;
+        }
+      }
+
+      .feature-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+        gap: 1.25rem;
+        margin-bottom: 2.5rem;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 1.4rem;
+        min-width: 0;
+        overflow-wrap: break-word;
+      }
+
+      .card h2 {
+        margin: 0 0 0.65rem;
+        font-size: 1.12rem;
+        line-height: 1.3;
+      }
+
+      .card p,
+      .card li {
+        color: var(--text-muted);
+        font-size: 0.94rem;
+        min-width: 0;
+      }
+
+      .card ul {
+        margin: 0;
+        padding-left: 1.15rem;
+        display: grid;
+        gap: 0.5rem;
+        min-width: 0;
+      }
+
+      .info-band {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 1.5rem;
+        display: grid;
+        gap: 0.8rem;
+        min-width: 0;
+        overflow-wrap: break-word;
+      }
+
+      .info-band h2 {
+        margin: 0;
+        font-size: 1.15rem;
+      }
+
+      .info-band p {
+        margin: 0;
+        color: var(--text-muted);
+      }
+
+      code,
+      kbd {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.85em;
+        padding: 0.12rem 0.42rem;
+        border-radius: 6px;
+        background: var(--surface-muted);
+        border: 1px solid var(--border);
+        color: var(--text);
+        overflow-wrap: anywhere;
+      }
+
+      .site-footer {
+        border-top: 1px solid var(--border);
+        padding-block: 1.5rem;
+        color: var(--text-muted);
+        font-size: 0.88rem;
+      }
+
+      .footer-inner {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0.75rem;
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="./index.html" aria-current="page">
+          <span class="brand-badge" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="#fcfbf7">
+              <path d="M13 2 4 14h7l-1 8 10-12h-7l0-8Z" />
+            </svg>
+          </span>
+          <span>Dev Mock &amp; APITrace</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary navigation">
+          <a href="./index.html" aria-current="page">Overview</a>
+          <a href="./privacy.html">Privacy Policy</a>
+          <a
+            href="https://github.com/haseebAhmedAnsarii/mock-lab-browser-extension"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub
+          </a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main-content" class="container">
+      <section class="hero" aria-labelledby="hero-title">
+        <span class="pill">Manifest V3 Developer Extension</span>
+        <h1 id="hero-title">Dev Mock &amp; Chaos Testing Palette | APITrace</h1>
+        <p class="lead">
+          Stress-test UI edge cases, simulate slow or failing API endpoints, and inspect frontend
+          network requests directly inside any webpage — without editing backend mocks or sending
+          data off your machine.
+        </p>
+        <div class="cta-row">
+          <a class="btn-primary" href="./privacy.html">Read Privacy Policy</a>
+          <a
+            class="btn-secondary"
+            href="https://github.com/haseebAhmedAnsarii/mock-lab-browser-extension"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            View Source on GitHub
+          </a>
+        </div>
+      </section>
+
+      <section class="feature-grid" aria-label="Core capabilities">
+        <article class="card">
+          <h2>1. Chaos Testing Palette</h2>
+          <ul>
+            <li>Long text presets (100–2,500 chars), unbroken tokens, RTL, CJK, Zalgo, and emoji stress.</li>
+            <li>Interactive element picker or batch targets for headings, paragraphs, buttons, and placeholders.</li>
+            <li>Empty-state &amp; broken-image simulators with 1-click <strong>Restore Original Page</strong>.</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <h2>2. Route Latency &amp; Mock Engine</h2>
+          <ul>
+            <li>Intercept <code>Fetch</code> and <code>XHR</code> routes using wildcard URL matching.</li>
+            <li>Inject synthetic endpoint latency or custom HTTP error/success status codes and JSON bodies.</li>
+            <li>Preserve request timeout behavior and sync rules automatically across open tabs.</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <h2>3. APITrace Inspector</h2>
+          <ul>
+            <li>Live traffic table with pending <code>WAIT</code> indicators, slow-request detection, and filters.</li>
+            <li>Deep drawer with JSON viewer, parsed query parameters, headers, 1-click cURL, and replay.</li>
+            <li>TypeScript interface generator (<code>.d.ts</code> download) and privacy-masked Safe Export.</li>
+          </ul>
+        </article>
+      </section>
+
+      <section class="info-band" aria-labelledby="quick-start">
+        <h2 id="quick-start">Quick Start &amp; Local Privacy</h2>
+        <p>
+          Open the slide-out developer drawer on any active tab from the extension toolbar popup or
+          by pressing <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd>. All UI inspections run
+          inside an isolated Shadow DOM drawer with zero remote code and zero external telemetry.
+        </p>
+        <p>
+          Need help or want to report a bug? Open an issue at
+          <a
+            href="https://github.com/haseebAhmedAnsarii/mock-lab-browser-extension/issues"
+            target="_blank"
+            rel="noopener noreferrer"
+            >GitHub Issues</a
+          >.
+        </p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span>Dev Mock &amp; Chaos Testing Palette | APITrace (v1.0.0)</span>
+        <a href="./privacy.html">Privacy Policy</a>
+      </div>
+    </footer>
+  </body>
+</html>
