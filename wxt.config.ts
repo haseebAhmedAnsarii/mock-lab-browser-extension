@@ -3,7 +3,7 @@ import { defineConfig } from 'wxt';
 // See https://wxt.dev/api/config.html
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
-  manifest: {
+  manifest: ({ browser }) => ({
     name: 'Dev Mock & Chaos Testing Palette | APITrace',
     description: 'UI stress & chaos testing palette, empty-state simulator, route latency throttle, and frontend API debugging assistant.',
     version: '1.0.0',
@@ -40,6 +40,19 @@ export default defineConfig({
         resources: ['content-scripts/injected.js'],
         matches: ['<all_urls>']
       }
-    ]
-  }
+    ],
+    ...(browser === 'firefox'
+      ? {
+          browser_specific_settings: {
+            gecko: {
+              id: 'dev-mock-apitrace@haseebahmedansarii.github.io',
+              strict_min_version: '140.0',
+              data_collection_permissions: {
+                required: ['none'],
+              },
+            },
+          },
+        }
+      : {}),
+  })
 });
