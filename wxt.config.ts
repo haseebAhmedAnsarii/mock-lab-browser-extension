@@ -51,6 +51,9 @@ export default defineConfig({
                 required: ['none'],
               },
             },
+            gecko_android: {
+              strict_min_version: '142.0',
+            },
           },
         }
       : {}),
